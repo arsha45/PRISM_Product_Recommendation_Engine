@@ -1,0 +1,78 @@
+{
+  "source": {
+    "repo": "https://github.com/arturayupov/womens-fashion-catalog-open-data",
+    "commit": "0ce98ce4412b0c7b6b76d8fe809c1e78c7e16b5f",
+    "synced_at": "2026-10-18T06:02:35Z"
+  },
+  "output_schema": [
+    {"name": "product_id",    "path": "id"},
+    {"name": "handle",        "path": "handle"},
+    {"name": "sku",           "path": "variant.sku"},
+    {"name": "title",         "path": "title"},
+    {"name": "product_type",  "path": "product_type"},
+    {"name": "category",      "path": "category.name"},
+    {"name": "category_path", "path": "category.full_path"},
+    {"name": "color",         "path": "variant.options.Color"},
+    {"name": "size",          "path": "variant.options.Size"},
+    {"name": "price_usd",     "path": "variant.price_usd"},
+    {"name": "price_inr",     "transform": "usd_to_inr"},
+    {"name": "material",      "path": "metafields.material"},
+    {"name": "fit",           "path": "metafields.fit"},
+    {"name": "style",         "path": "metafields.style"},
+    {"name": "pattern",       "path": "metafields.pattern"},
+    {"name": "length",        "path": "metafields.length"},
+    {"name": "silhouette",    "path": "metafields.silhouette"},
+    {"name": "season",        "path": "metafields.season"},
+    {"name": "closure",       "path": "metafields.closure"},
+    {"name": "best_for",      "path": "metafields.best_for"},
+    {"name": "care",          "path": "metafields.care"},
+    {"name": "rating",        "path": "reviews.rating"},
+    {"name": "review_count",  "path": "reviews.count"},
+    {"name": "tags",          "path": "tags",        "transform": "join_tags"},
+    {"name": "description",   "path": "description"},
+    {"name": "ai_summary",    "path": "metafields.ai_summary"},
+    {"name": "image_url",     "path": "featured_image_url"},
+    {"name": "image_urls",    "path": "images[].url", "transform": "join_pipe"},
+    {"name": "source_url",    "path": "url"},
+    {"name": "created_at",    "path": "created_at"},
+    {"name": "updated_at",    "path": "updated_at"}
+  ],
+  "fx_usd_inr": 88,
+  "drop_tags": ["Ship From Overseas", "Ship from USA", "livo-video"],
+  "schema": {
+    "enum_max_unique_values": 800,
+    "document_columns": ["title", "description", "ai_summary", "tags", "care"],
+    "skip_columns": ["product_id", "handle", "sku", "category_path", "price_usd",
+                     "image_url", "image_urls", "source_url", "created_at", "updated_at"]
+  },
+  "expected": {
+    "products": 2938,
+    "rows": 20766,
+    "required_columns": ["product_id", "sku", "title", "color", "size", "price_inr", "image_url"],
+    "schema": {
+      "price_inr":    {"type": "number_range"},
+      "rating":       {"type": "number_range"},
+      "review_count": {"type": "number_range"},
+      "color":        {"type": "enum",   "distinct": 716},
+      "material":     {"type": "enum",   "distinct": 311},
+      "product_type": {"type": "enum",   "distinct": 270},
+      "silhouette":   {"type": "enum",   "distinct": 237},
+      "style":        {"type": "enum",   "distinct": 178},
+      "pattern":      {"type": "enum",   "distinct": 95},
+      "size":         {"type": "enum",   "distinct": 82},
+      "closure":      {"type": "enum",   "distinct": 76},
+      "category":     {"type": "enum",   "distinct": 72},
+      "fit":          {"type": "enum",   "distinct": 27},
+      "length":       {"type": "enum",   "distinct": 24},
+      "season":       {"type": "enum",   "distinct": 18},
+      "best_for":     {"type": "string", "distinct": 903}
+    },
+    "spot_check": {
+      "handle": "openwork-v-neck-slit-cover-up",
+      "colourways": 3,
+      "sizes": ["One Size"],
+      "price_usd": "28.99",
+      "price_inr": "2599"
+    }
+  }
+}

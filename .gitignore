@@ -1,0 +1,10 @@
+# Data and run artefacts are never committed (phase_1.md §2.1)
+data/
+logs/
+*.csv
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
