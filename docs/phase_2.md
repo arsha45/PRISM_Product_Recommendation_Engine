@@ -2,7 +2,8 @@
 
 | Item | Value |
 |---|---|
-| Version | 1.0 draft (decisions 2026-12-08, for review) |
+| Version | 1.1, as run on .76 (decisions 2026-12-08) |
+| Status | Loaded and verified on 2026-12-08: `verify` 20/20 ([`reports/phase_2_verify_20261208_224446.md`](../reports/phase_2_verify_20261208_224446.md)). Warehouse: Odoo S010 / Saleor `prism-central-dc` |
 | Date | 2026-12-08 |
 | Work package | WP3 Loader (`hybrid_search_architecture.md` §6, §14) |
 | Runs on | The **.76 server** (Odoo 17 at `http://172.27.133.76:8069`, Saleor 3.23 at `http://172.27.133.76:8000/graphql/`), by a Claude Code session started from the handoff prompt in the Appendix |
@@ -72,6 +73,11 @@ PRISM_Product_Recommendation/
 │   ├── common/                          # logger_config.py, csv_io.py (Phase 1)
 │   └── loader/
 │       ├── config/config.json           # §3
+│       ├── env.py                       # .env loading (`require` for mandatory settings)
+│       ├── server_checks.py             # `server-checks` (§9)
+│       ├── plan_step.py                 # `plan`: dry-run summary + baseline of the other channels
+│       ├── report.py                    # reports/phase_2_<step>_<timestamp>.md
+│       ├── saleor_read.py               # shared Saleor reads (women products, prices, private metadata)
 │       ├── plan.py                      # PURE: catalog rows → objects to create (categories, values, products, prices, prune list, stock)
 │       ├── slugs.py                     # PURE: Saleor-compatible slugify + value merging
 │       ├── saleor_client.py             # GraphQL client: retry/backoff, multipart upload (pattern: saleor_image_upload.py)
@@ -93,11 +99,13 @@ PRISM_Product_Recommendation/
 
 ```bash
 python3 -m src.catalog.pipeline            # Phase 1 first; must exit 0
+python3 -m src.loader.run server-checks    # read-only: §9
 python3 -m src.loader.run plan             # read-only: what would change, warehouse candidates, slug clashes
 python3 -m src.loader.run saleor-setup     [--apply]
 python3 -m src.loader.run saleor-products  [--apply] [--pilot | --handles a,b | --limit N]
 python3 -m src.loader.run saleor-media     [--apply] [--pilot | --handles … | --limit N] [--workers 4]
-python3 -m src.loader.run odoo-products    [--apply] [--pilot | --handles … | --limit N]
+python3 -m src.loader.run odoo-prepare     [--apply] [--d17-confirmed]   # All / Women + the D-17 parameter
+python3 -m src.loader.run odoo-products    [--apply] [--d17-confirmed] [--pilot | --handles … | --limit N]
 python3 -m src.loader.run odoo-stock       [--apply] [--pilot | --handles … | --limit N]
 python3 -m src.loader.run verify           # read-only: every check in §8
 pytest tests -q
@@ -322,6 +330,15 @@ if exclude_categ:
 - `odoo-products --apply` refuses to run unless the parameter is set to the `All / Women` id **and** the user has confirmed the restart (`--d17-confirmed`).
 - `stock_sync` is not changed: women stock must flow.
 
+**Superseded after the load (2026-12-08).** prism-sync `main` commit `c238cdc` turns the skip into a sync: with
+`prism_sync.product_sync.women_categ_id` set to the `All / Women` id (22 on .76), products under it are emitted with
+banner `women`, the `women` channel only, their `W *` attributes and `product_ref` (the Saleor product's
+`externalReference`: the loader's `product_id`, or `odoo-tmpl-<id>` for products created in Odoo later). The
+prism-sync product handler builds them like the loader (product type by first category level, category by path
+slug, `w-*` values, created when missing) and dead-letters any women payload with another channel. Known SKUs get
+name and price updates only; archived SKUs leave the `women` listing. `exclude_categ_id` stays set (the loader's
+`odoo-products --apply` checks it) and only applies while `women_categ_id` is unset.
+
 ---
 
 ## 7. ID map (`data/processed/id_map.csv`)
@@ -384,8 +401,12 @@ Report each in `reports/phase_2_server_checks.md`. Read-only.
 | Slug clash with an existing product | `<handle>-w`, recorded and reported |
 | Dataset (OQ-01), FX (OQ-02) | Settled: dataset accepted for the demo; FX 88 |
 | Git | Feature branch; commit only when asked; never push |
+| Warehouse (chosen at `plan`) | Odoo S010, linked to Saleor `prism-central-dc` (added to the `women` channel); shipping zone India, "Standard Delivery" listed in `women` at ₹0 |
+| `women` channel and taxes | Channel settings copied from `online`; the 3 product types use tax class "India GST (included in price)" |
+| D-17 rollout | The user deployed the patch and restarted Odoo; `odoo-prepare --apply --d17-confirmed` created `All / Women` (id 22) and set the parameter. prism-sync was not paused |
+| Clients | `saleor_client.py` written for this repo (`requests` added to `requirements.txt`); Odoo over XML-RPC with an API key, including the outbox check |
 
-### 10.1 Points proposed in this draft (confirm on review)
+### 10.1 Points proposed in the draft (all implemented as proposed)
 
 | # | Proposal | Alternative |
 |---|---|---|
@@ -395,6 +416,8 @@ Report each in `reports/phase_2_server_checks.md`. Read-only.
 | P-4 | The id map is a CSV in Phase 2; WP4 loads it into `prism_search` | Create `prism_search` and the table now |
 | P-5 | Seed formula per SKU (§6.4), seed `20261208` | Any other seed or distribution |
 | P-6 | Women order routing (`deploy/order-worker` channel map → Odoo sales team) is **out of scope** here | Include it in Phase 2 |
+
+P-6 was done afterwards, with the women storefront: `women` → team 1, pricelist 1 in prism-sync's `deploy/order-worker.json` (see the README).
 
 ---
 

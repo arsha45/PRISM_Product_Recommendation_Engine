@@ -54,16 +54,56 @@ hashes above.
 
 Phase 1 output on this snapshot: `catalog.csv` SHA-256 `903add53ea01784cf40d17f45674191c969ab575a30abe7f5e143d5c7ada3824`.
 
-## Phase 2: catalogue load (draft)
+## Phase 2: catalogue load (done 2026-12-08)
 
-Loads `catalog.csv` into Saleor (women channel, with images) and Odoo, and seeds stock. It runs on the .76
-server from the handoff prompt at the end of [`docs/phase_2.md`](docs/phase_2.md). Settings go in `.env`
-(see [`.env.example`](.env.example)).
+Loads `catalog.csv` into Saleor and Odoo on the .76 server and seeds stock. Spec and decisions:
+[`docs/phase_2.md`](docs/phase_2.md).
+
+| System | What is loaded |
+|---|---|
+| Saleor | `women` channel (INR, settings copied from `online`), Women category tree (90 categories), 3 product types, 10 `w-*` attributes, 2,938 products, 20,766 variants, 14,102 images (2,719 colour images assigned to their variants), listed in `women` only |
+| Odoo | `All / Women` category tree, `W *` attributes, 2,938 templates (external id `prism_women.tmpl_<product_id>`), 20,766 variants (`default_code` = SKU), per-variant prices via `price_extra`, seeded stock in warehouse S010 (3,159 SKUs at 0) |
+| Stock | Odoo S010 → prism-sync stock worker → Saleor warehouse `prism-central-dc` |
+| `data/processed/id_map.csv` | One row per SKU: Saleor and Odoo ids (not committed) |
+
+Last `verify`: 20/20 checks pass ([`reports/phase_2_verify_20261208_224446.md`](reports/phase_2_verify_20261208_224446.md)).
+
+Every step is a dry run unless given `--apply`, is idempotent, and writes a report to `reports/`. Settings go
+in `.env` (names in [`.env.example`](.env.example); never committed).
+
+```bash
+python3 -m src.loader.run server-checks                       # read-only checks of the .76 server
+python3 -m src.loader.run plan                                # read-only plan + baseline of the other channels
+python3 -m src.loader.run saleor-setup     [--apply]
+python3 -m src.loader.run saleor-products  [--apply] [--pilot | --handles a,b | --limit N]
+python3 -m src.loader.run saleor-media     [--apply] [--pilot | --handles … | --limit N] [--workers 4]
+python3 -m src.loader.run odoo-prepare     [--apply] [--d17-confirmed]
+python3 -m src.loader.run odoo-products    [--apply] [--d17-confirmed] [--pilot | --handles … | --limit N]
+python3 -m src.loader.run odoo-stock       [--apply] [--pilot | --handles … | --limit N]
+python3 -m src.loader.run verify                              # read-only: every check in phase_2.md §8
+
+pytest tests/loader -q                                        # fakes only, no live calls
+```
+
+## Live on .76 beyond this repo (2026-12-08)
+
+| What | Where |
+|---|---|
+| Women storefront at `http://172.27.133.76:8302/` | `/opt/prism-storefront`, branch `feat/women-storefront` (commit `f2f98f3d`: per-channel navbar); env `.env.women`; systemd unit `prism-storefront-women` |
+| "Women" item (6 sub-categories) in the Saleor `navbar` menu | Saleor; shown only on 8302 |
+| Women orders → Odoo sale orders (team 1, pricelist 1) | `~/Desktop/prism-sync/deploy/order-worker.json` (not in git) |
+| New or changed Odoo products under `All / Women` → Saleor `women` channel, built like the loader's products | prism-sync `main` commit `c238cdc`; Odoo parameter `prism_sync.product_sync.women_categ_id` = 22 (D-17's `exclude_categ_id` = 22 stays as the fallback when it is unset) |
+
+Known gaps: a per-size/colour `price_extra` change in Odoo does not trigger the product sync (only product and
+template edits do); storefront product pages are cached for up to an hour unless Saleor webhooks revalidate them.
 
 ## Layout
 
 ```
 src/common/        logger_config.py, csv_io.py   shared helpers
-src/catalog/       config/config.json, flatten.py, schema_generator.py, pipeline.py
+src/catalog/       config/config.json, flatten.py, schema_generator.py, pipeline.py   (Phase 1)
+src/loader/        config/config.json, one module per step, Saleor/Odoo clients, plan, verify, run.py (Phase 2)
 tests/catalog/     unit tests + full run on the snapshot
+tests/loader/      unit tests of the loader with fake Saleor/Odoo clients
+reports/           Phase 2 run reports (one per step run) and the pre-load baseline
 ```
