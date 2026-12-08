@@ -3,6 +3,9 @@ data/
 logs/
 *.csv
 
+# Secrets
+.env
+
 # Python
 .venv/
 __pycache__/
