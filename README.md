@@ -97,6 +97,11 @@ pytest tests/loader -q                                        # fakes only, no l
 Known gaps: a per-size/colour `price_extra` change in Odoo does not trigger the product sync (only product and
 template edits do); storefront product pages are cached for up to an hour unless Saleor webhooks revalidate them.
 
+## Next: WP4 search index
+
+Planning starts from `docs/hybrid_search_architecture.md` §7 (inputs and open points in §7.6 and OQ-09).
+The loader's `verify` outbox check was updated for the women product sync (D-20): women rows are expected, rows that cross between `women` and the other channels fail (see `docs/phase_2.md` §8).
+
 ## Layout
 
 ```

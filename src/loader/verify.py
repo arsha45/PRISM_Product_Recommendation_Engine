@@ -1,7 +1,8 @@
 """Step 6 ``verify`` (phase_2.md §8). Read-only; scoped to the selection (--pilot etc.).
 
 The outbox check reads ``prism.sync.outbox`` through the Odoo API (user decision
-2026-12-08) instead of read-only SQL.
+2026-12-08) instead of read-only SQL. Since D-20 women rows are expected there; the check
+looks for rows that cross between the `women` channel and the others.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 SPOT = "openwork-v-neck-slit-cover-up"
 SAMPLE = 200
+WOMEN_CHANNEL = "women"
 
 
 def saleor_stock(saleor, skus: list[str], warehouse_slug: str, batch: int = 50) -> dict[str, float | None]:
@@ -49,6 +51,30 @@ def odoo_free(odoo, location_id: int, product_ids: list[int]) -> dict[int, float
                               ["product_id", "quantity", "reserved_quantity"]):
         free[q["product_id"][0]] = free.get(q["product_id"][0], 0.0) + q["quantity"] - q["reserved_quantity"]
     return free
+
+
+def outbox_problems(rows: list[dict], women_skus: set[str]) -> tuple[int, list[str]]:
+    """Product outbox rows that cross between the women channel and the others (D-20).
+
+    Since D-20 prism-sync sends women products on purpose, for the `women` channel only.
+    A row is a women row if its SKU came from the loader or its banner is "women" (products
+    added in Odoo later). A women row must list exactly the `women` channel; any other row
+    must not list `women`. Returns (women row count, idem_keys of the rows that break this).
+    """
+    women_rows, bad = 0, []
+    for r in rows:
+        payload = r.get("payload") or {}
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        sku = r["idem_key"].split(":")[1]
+        slugs = {c.get("channel_slug") for c in payload.get("channels") or []}
+        if sku in women_skus or payload.get("banner") == WOMEN_CHANNEL:
+            women_rows += 1
+            if slugs != {WOMEN_CHANNEL}:
+                bad.append(r["idem_key"])
+        elif WOMEN_CHANNEL in slugs:
+            bad.append(r["idem_key"])
+    return women_rows, bad
 
 
 def run(ctx) -> None:
@@ -92,10 +118,11 @@ def run(ctx) -> None:
                      f"unchanged since {base['taken_at']}" if not diff else f"changed (baseline, now): {diff}")
         women_skus = {v.sku for v in ctx.full_plan.variants}
         rows = odoo.search_read("prism.sync.outbox", [("flow", "=", "product"), ("create_date", ">=", base["taken_at"])],
-                                ["idem_key"])
-        leaked = [r["idem_key"] for r in rows if r["idem_key"].split(":")[1] in women_skus]
-        report.check("other channels: outbox", not leaked,
-                     f"{len(rows)} product outbox rows since {base['taken_at']}; women SKUs among them {len(leaked)} {leaked[:3]}")
+                                ["idem_key", "payload"])
+        women_rows, bad = outbox_problems(rows, women_skus)
+        report.check("other channels: outbox", not bad,
+                     f"{len(rows)} product outbox rows since {base['taken_at']}, women rows {women_rows}; "
+                     f"crossing channels {len(bad)} {bad[:3]}")
     else:
         report.problem(f"no baseline at {base_path} (run plan before the load)")
 

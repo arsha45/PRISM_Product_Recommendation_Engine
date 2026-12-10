@@ -118,7 +118,7 @@ pytest tests -q
 
 ### 2.3 Rollout on .76
 
-1. Phase 1 on .76; its `catalog.csv` SHA-256 must equal the reference run: `903add53ea01784cf40d17f45674191c969ab575a30abe7f5e143d5c7ada3824` (`attribute_schema.json`: `ea019d3d010bac720474f9e96f23f2caf6dd6273ce76b4f925666d70d89b50d5`).
+1. Phase 1 on .76; its `catalog.csv` SHA-256 must equal the reference run: `903add53ea01784cf40d17f45674191c969ab575a30abe7f5e143d5c7ada3824` (`attribute_schema.json`: `ee74d6950ff15f73e2bdf425761df86fa27d77ec94c3ce4aa3f41cb7cf180d57`). *Correction 2026-12-08: the draft gave `ea019d3d…50d5` here, which is the SHA-256 of `src/catalog/config/config.json`, not of the schema. The .76 run produced `ee74d695…0d57`, the correct value (see `reports/phase_2_server_checks.md`).*
 2. Server checks (§9) and `plan`. The user picks the warehouse (§6.4) and confirms the plan.
 3. D-17 patch prepared; the user deploys it and restarts Odoo (§6.5).
 4. Pilot: steps 1–5 with `--pilot`, then `verify --pilot`. The user looks at the pilot products in the storefront/dashboard and in Odoo.
@@ -364,7 +364,7 @@ One row per SKU, written by steps 2 and 4 (upserted, sorted by SKU):
 | Odoo prices | `lst_price` = `price_inr` for every variant |
 | Stock seeded | Quantity per SKU in the chosen warehouse = the seeded value; 3,159 zeros |
 | Stock reached Saleor | 30 min after seeding: `quantityAvailable` in Saleor = Odoo free quantity for a random sample of 200 SKUs |
-| Other channels untouched | Product counts of `online`, `social`, `outlet`, `fmcg` equal the counts recorded by `plan` before the load; no `prism_sync_outbox` product row for a women SKU since the load started (read-only SQL) |
+| Other channels untouched | Product counts of `online`, `social`, `outlet`, `fmcg` equal the counts recorded by `plan` before the load; no `prism_sync_outbox` product row for a women SKU since the load started (read-only SQL). **Changed for D-20 (2026-12-10):** women products now enter the outbox on purpose, so `verify` checks instead that every women row (a loader SKU or banner `women`) lists only the `women` channel and that no other row lists `women` |
 | ID map | 20,766 rows, every id filled, SKU unique |
 | Idempotent | A second `--apply` of steps 1–5 reports 0 created and 0 updated |
 | Spot check | `openwork-v-neck-slit-cover-up`: 3 colours, `One Size`, ₹2,599 in Saleor and Odoo, 8 images |

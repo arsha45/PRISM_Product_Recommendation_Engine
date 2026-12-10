@@ -22,7 +22,7 @@ The Magento CSV preprocessing is dropped. The new source is already clean:
 | Colourways (product + colour) | 6,186. 1,074 products come in more than one colour. |
 | Variant options | Always `Color` and `Size` |
 | Scope | All products: 2,302 clothing, 325 jewellery, 239 clothing accessories, 53 shoes, 19 bags |
-| Text | Every product has a plain-text description (median 634 characters) and an `ai_summary`. 10 tags per product. |
+| Text | Every product has a plain-text description (median 634 characters) and an `ai_summary`. 15–20 tags per product after the 3 dropped tags (measured after implementation; this line said 10 before). |
 | Attributes (metafields, ~99% filled) | material, fit, style, pattern, length, silhouette, season, closure, best_for, care |
 | Images | 14,102 image URLs (Shopify CDN), 1–6 per product, plus a featured image |
 | Prices | USD, $8.99–$498.99 per variant (median $43.99). 86 products have different prices per variant. |
@@ -188,7 +188,7 @@ One row per variant: 2,938 products → **20,766 rows**. Every product field is 
 | Transform | Rule | Example |
 |---|---|---|
 | `usd_to_inr` | `price_inr = ceil(price_usd × fx / 100) × 100 − 1`, per variant | at FX 88: $8.99 → ₹799; $28.99 → ₹2,599; $49.99 → ₹4,399; $498.99 → ₹43,999 |
-| `join_tags` | Drop the tags in `drop_tags` (shipping and internal tags, on every product), then join with `; ` | `beach; boho; casual; v-neck; …` |
+| `join_tags` | Drop the tags in `drop_tags` (every product has one of the two shipping tags; `livo-video` is on 200 products), then join with `; ` | `beach; boho; casual; v-neck; …` |
 | `join_pipe` | Join the list with `|` | `https://…/a.webp|https://…/b.webp` |
 
 Nothing else changes. Values keep their original spelling and case (for example `BLACK`, `onesize`, `Full-length`), and missing metafields stay empty. The schema step lower-cases filter values (§5), so case differences don't matter for filters.
