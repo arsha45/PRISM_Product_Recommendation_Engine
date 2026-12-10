@@ -1,5 +1,7 @@
 # PRISM Sync: context
 
+> Updated 2026-12-08 to prism-sync `main` (commit `c238cdc`, merged as PR #18): women product branch, women order mapping.
+
 PRISM Sync (repo `prism-sync`, Python 3.12, venv in `env/`) keeps **Odoo 17 CE** (the back office:
 products, stock, warehouses, fulfilment) and **Saleor 3.23** (the storefront and voice commerce)
 in step through **RabbitMQ**. It is asynchronous: events in, a durable queue, one worker per
@@ -14,7 +16,10 @@ queue, and the receiving system is always read before it is written.
 1. **Odoo addon** `prism_saleor_connector/` (deployed at `/opt/odoo17/custom-addons`; the user
    restarts Odoo). It writes rows to the `prism_sync_outbox` table **in the same DB transaction**
    as the change, never calling the network itself:
-   - `product_sync.py`: cron every 10 min, watermark.
+   - `product_sync.py`: cron every 10 min, watermark. Channels by Odoo category: `FMCG / Grocery` → `online`, `fmcg`;
+     `All / Women` (parameter `prism_sync.product_sync.women_categ_id` = 22) → `women` only, banner `women`, with `W *`
+     attributes and `product_ref` (the Saleor product's `externalReference`); everything else → `online`, `social`,
+     `outlet`. While `women_categ_id` is unset, `prism_sync.product_sync.exclude_categ_id` (D-17) skips the women category.
    - `stock_sync.py`: cron every 2 min. Sends free stock per (SKU, warehouse).
    - `partner_sync.py`: new customers.
    - `order_status_sync.py`: `write()` hooks on `sale.order`, `stock.move` and `stock.picking`,
@@ -29,7 +34,7 @@ queue, and the receiving system is always read before it is written.
 
    | Queue | Worker | What it does |
    |---|---|---|
-   | `to_saleor.products` | `worker.py` | products and variants |
+   | `to_saleor.products` | `worker.py` | products and variants; women payloads go to `handlers/women_products.py` (one product per template, `w-*` attributes, `women` listing only; known SKUs get name and price updates; archived SKUs leave the listing; a women payload with another channel is dead-lettered) |
    | `to_saleor.stock` | `stock_worker.py` | variant stock |
    | `to_saleor.customers` | `customer_worker.py` | Odoo customers into Saleor |
    | `to_saleor.orders` | `order_status_worker.py` + `handlers/order_status.py` | Saleor `orderConfirm`, `orderFulfill` (one fulfilment per Odoo delivery, with tracking), returns, cancel, and `odoo_*` order metadata. Disagreements raise `NeedsReview` and are dead-lettered. |
@@ -46,7 +51,8 @@ queue, and the receiving system is always read before it is written.
    `ingress/mappers.py`. Bad bodies go to `var/rejected`.
 3. **Orders worker** `prism_sync/workers/orders.py` (queue `to_odoo.orders`):
    - **paid or confirmed:** create the Odoo `sale.order`, confirm it, and **reserve** the
-     delivery. It never validates the delivery.
+     delivery. It never validates the delivery. The Saleor channel picks the Odoo sales team and pricelist from
+     `deploy/order-worker.json` (not in git; `women` → team 1, pricelist 1).
    - **cancelled:** cancel the Odoo order while its delivery is still open.
    - Voice orders carry `prism.delivery_slot` metadata, which becomes Odoo `commitment_date`
      and `x_delivery_slot`.
@@ -92,6 +98,7 @@ queue, and the receiving system is always read before it is written.
 
 ## Known limitations
 - Refunds are not synced.
+- A per-size/colour `price_extra` change in Odoo does not trigger the product sync (only product and template edits do).
 - Returns started in Saleor are not synced.
 - COD orders stay unpaid in Saleor after delivery.
 

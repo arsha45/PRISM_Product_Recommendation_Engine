@@ -2,12 +2,12 @@
 
 | Item | Value |
 |---|---|
-| Version | 2.0 (draft for review). **Changed 2026-12-08:** the source is now the open Livostyle dataset instead of the client's Magento CSV. Preprocessing and AI enrichment are removed. |
+| Version | 2.1. **Changed 2026-12-08 (2.0):** the source is now the open Livostyle dataset instead of the client's Magento CSV; preprocessing and AI enrichment are removed. **2.1 (2026-12-08, evening):** updated to the as-built state after WP1, WP3, the women storefront, women order routing and the prism-sync women product sync (D-20, D-21). |
 | Date | 2026-12-08 (v1.0: 2026-12-04) |
-| Status | Design. Implementation is done on the server (172.27.133.76) from handoff prompts (§14). WP1 is specified in `docs/phase_1.md`. |
+| Status | **WP0 (for WP3), WP1 and WP3 done and verified** on the .76 server (172.27.133.76): 2,938 products / 20,766 variants / 14,102 images live in Saleor's `women` channel and in Odoo under `All / Women`, stock seeded (§6.0). Women storefront live at `http://172.27.133.76:8302/` (widget not yet built). **Next: WP4 index (§7, §7.6).** Specs: `docs/phase_1.md`, `docs/phase_2.md`. |
 | Scope | Open women's fashion dataset (JSON) → flat catalogue + attribute schema → Odoo and Saleor (new women's channel) → hybrid search index → product-search chatbot in the storefront |
 | Inputs | [Livostyle Women's Fashion Catalog — Open Data](https://github.com/arturayupov/womens-fashion-catalog-open-data) (MIT, pinned to commit `0ce98ce`, synced 2026-10-18), `docs/Hybrid_Semantic_Product_Search_PRD.pdf`, `docs/prism_sync_layer_working.md`, the old POC in `poc1_virtual_shopping_bot` (schema generator and filter-extraction prompt) |
-| Code read | `prism-sync` (branch `develop`), `retail_shared_mcp` (`main`), `prism_voice_backend` (`main`), `saleor-platform`, `saleor-storefront` (local copies), and live Saleor GraphQL (read-only) |
+| Code read | `prism-sync` (branch `develop`; `main` commit `c238cdc` for D-20), `retail_shared_mcp` (`main`), `prism_voice_backend` (`main`), `saleor-platform`, `saleor-storefront` (local copies), and live Saleor GraphQL (read-only) |
 
 ## How to read this document
 
@@ -86,15 +86,15 @@ flowchart TB
 
 ### 1.2 The five facts that shape the design
 
-1. **The data is already clean and rich.** Every product has a plain-text description (median 634 characters), an `ai_summary`, 10 tags, 1–6 images and about ten attribute fields (material, fit, style, pattern, length, silhouette, season, closure, best_for, care) filled on about 99% of products. All ids and SKUs are unique. So the Magento-era preprocessing and AI enrichment are **dropped** (D-04).
+1. **The data is already clean and rich.** Every product has a plain-text description (median 634 characters), an `ai_summary`, 15–20 tags, 1–8 images and about ten attribute fields (material, fit, style, pattern, length, silhouette, season, closure, best_for, care) filled on about 99% of products. All ids and SKUs are unique. So the Magento-era preprocessing and AI enrichment are **dropped** (D-04).
 2. **The catalogue is 2,938 styles, 6,186 colourways and 20,766 variants**, already grouped: each product has `Color` × `Size` variants. No grouping logic is needed.
-3. **The prism-sync product flow cannot carry a fashion catalogue.** It creates one Saleor product per SKU, drops colour, size and attributes, and hard-codes three INR channels. So products load **directly into Odoo and Saleor**, and only **stock** keeps syncing through the existing stock flow (D-02).
+3. **The prism-sync product flow could not carry a fashion catalogue.** It created one Saleor product per SKU, dropped colour, size and attributes, and hard-coded the INR channels. So the catalogue was loaded **directly into Odoo and Saleor** (D-02, done 2026-12-08), and stock syncs through the existing stock flow. Since then, prism-sync has a **women branch** that carries later Odoo changes to the `women` channel in the loader's shape (D-20).
 4. **The scale is small.** 6.2k colourway documents × 768 dimensions × 4 bytes ≈ 19 MB of vectors. One PostgreSQL instance handles it, and exact vector scans are affordable.
-5. **Attribute values are free text, not a fixed vocabulary.** For example, colour has 716 distinct values ("Scarlet", "Gum Leaf", "Style A"), size has 63 ("One Size", "onesize", "OS", "XXL", "2XL", "38(US7)"), and material has 311 combinations ("Polyester, Spandex"). Filters therefore come from a **generated attribute schema** (D-11), and filter quality depends on how well the chatbot maps shopper words onto these values (R-06).
+5. **Attribute values are free text, not a fixed vocabulary.** For example, colour has 716 distinct values ("Scarlet", "Gum Leaf", "Style A"), size has 82 ("One Size", "onesize", "OS", "XXL", "2XL", "38(US7)", "7", "8.5"), and material has 311 combinations ("Polyester, Spandex"). Filters therefore come from a **generated attribute schema** (D-11), and filter quality depends on how well the chatbot maps shopper words onto these values (R-06).
 
 ### 1.3 Decisions
 
-Decisions D-01 to D-08 were made by the product owner on 2026-12-04; D-04, D-05, D-08, D-10, D-11 and D-18 were revised or added by the product owner on 2026-12-08 for the new dataset. The others are design decisions in this document, open for review.
+Decisions D-01 to D-08 were made by the product owner on 2026-12-04; D-04, D-05, D-08, D-10, D-11 and D-18 were revised or added by the product owner on 2026-12-08 for the new dataset; D-20 and D-21 record what was built on 2026-12-08. The others are design decisions in this document, open for review.
 
 | ID | Decision | Why |
 |---|---|---|
@@ -114,8 +114,10 @@ Decisions D-01 to D-08 were made by the product owner on 2026-12-04; D-04, D-05,
 | D-14 | Query understanding happens in an **LLM tool call with a strict schema** built from the attribute schema (enum value lists, number ranges), followed by a server-side validator. An explicit `active_filters` session state handles follow-up questions. | One mechanism covers parsing, follow-ups and clarification. The validator stops invalid filters. |
 | D-15 | **Grounded answers.** The LLM returns `{reply, featured_ids}`, and `featured_ids` must be a subset of the search results. Product cards (name, price, sizes, stock) are drawn from index data, not LLM text. Free text must not state prices or stock. | It is impossible to show an invented product or an invented price. |
 | D-16 | Stock reaches the index from Odoo with a read-only SQL query every 2 minutes, as a payload-only update. A live Saleor availability check runs for the cards shown. | Fresh enough for filtering, exact for what the shopper sees. |
-| D-17 | Exclude the women catalogue from Odoo's `product_sync` cron with a category filter. | Without it, the cron adopts the directly-loaded variants by SKU and lists them in the `online`/`social` channels (§2.2). |
+| D-17 | Exclude the women catalogue from Odoo's `product_sync` cron with a category filter. **Deployed for the load, then superseded by D-20** (the parameter `exclude_categ_id` = 22 stays as a fallback and only applies while D-20's parameter is unset). | Without it, the cron adopts the directly-loaded variants by SKU and lists them in the `online`/`social` channels (§2.2). |
 | D-18 | Load **all 2,938 products**: clothing, jewellery, clothing accessories, shoes and bags. | A full women's store, as the Magento plan had. |
+| D-20 | **Women product sync (built 2026-12-08).** With the Odoo parameter `prism_sync.product_sync.women_categ_id` = 22 (`All / Women`), `product_sync` emits women products with banner `women`, the `women` channel only, their `W *` attributes and `product_ref` (the Saleor `externalReference`). prism-sync's `women_products.py` handler builds them like the loader; known SKUs get name and price updates; archived SKUs leave the `women` listing. A women payload with any other channel is dead-lettered. prism-sync `main` commit `c238cdc`. | Odoo stays the source of truth after the load (D-10) without a separate publisher for basic changes. Gaps: a per-size/colour `price_extra` edit does not trigger the sync; images, attributes and category of known products are not updated (§12.1 R-10). |
+| D-21 | **Women stock lives in the existing warehouse S010 "PRISM Online Store"** (Saleor `prism-central-dc`, now also in the `women` channel), shipping zone India, "Standard Delivery" at ₹0 in `women` (answers OQ-03). There is no `WOMEN-WH`. | User decision at the Phase 2 plan step: reuse, not a new warehouse. Consequence: women stock is identified by product (category `All / Women`), not by warehouse (§7.4). |
 | D-19 | An enum filter may hold **several listed values, combined with OR**. The chatbot selects every listed value that names what the shopper said ("red" → red, scarlet, burgundy…; "XXL" → 2xl, xxl). This relaxes the old POC's "literal values only" rule (§5.3). | Without it, free-text values make filters miss most matches. Measured by the value-mapping metric (§10.2). |
 
 ### 1.4 How this differs from the PRD
@@ -138,14 +140,16 @@ Decisions D-01 to D-08 were made by the product owner on 2026-12-04; D-04, D-05,
 | System | Role for this project | Notes |
 |---|---|---|
 | Odoo 17 CE | Source of truth for products, prices, stock and warehouses (PRISM ownership rule). | Writes go through XML-RPC so Odoo business logic runs; reads use read-only SQL (`ODOO_RO_DSN`). |
-| Saleor 3.23 | Storefront catalogue, channels, product pages, checkout. | Live: 37 product types (apparel types have `colour` + `size` variant attributes). Categories: Electronics, Apparel, FMCG, Sporting Goods, Home & Garden. Channels: `online` (22.9k products), `social`, `fmcg`, all INR. **No women's channel yet.** |
-| prism-sync | Async Odoo ↔ Saleor sync through outbox → relay → ingress → RabbitMQ → workers. | We use only its **stock** flow. |
-| Saleor Paper storefront (Next.js 16) | Shopper UI. | It already has a swappable search provider (`src/lib/search/saleor-provider.ts`). No chat widget yet. |
+| Saleor 3.23 | Storefront catalogue, channels, product pages, checkout. | Live: 37 product types (apparel types have `colour` + `size` variant attributes). Categories: Electronics, Apparel, FMCG, Sporting Goods, Home & Garden. Channels: `online` (22.9k products), `social`, `outlet`, `fmcg`, `store-pickup`, all INR, and since 2026-12-08 **`women`** (2,938 products, settings copied from `online`). |
+| prism-sync | Async Odoo ↔ Saleor sync through outbox → relay → ingress → RabbitMQ → workers. | We use its **stock** flow, its **order** flow (`women` → Odoo team 1 / pricelist 1 in `deploy/order-worker.json`, tested: Saleor #352056 → Odoo S351981), and its new **women product** branch (D-20). |
+| Saleor Paper storefront (Next.js 16) | Shopper UI. | Women deployment live at `http://172.27.133.76:8302/` (`/opt/prism-storefront`, branch `feat/women-storefront`, systemd `prism-storefront-women`, `.env.women`) with a per-channel navbar (Women menu only on 8302). It has a swappable search provider (`src/lib/search/saleor-provider.ts`). No chat widget yet. |
 | Retail Shared MCP server | Hosts MCP tools (enrichment, voice commerce, promo intelligence), with JWT and per-agent tool grants. | Not used in v1 (no AI enrichment). A `search_catalog` tool is added in Phase 3. |
 | PRISM voice backend | LangGraph agent for voice ordering, with Redis session, Langfuse tracing and reply guards. | Its patterns are reused for the chat service (§8.6). |
 | LiteLLM gateway | The LLM endpoint for all PRISM services (`LLM_MODEL=claude-haiku-4.5` today). | Model choice in §8.6 and §9. |
 
-### 2.2 What the prism-sync product flow does today, and why we bypass it
+### 2.2 What the prism-sync product flow did, and why we bypassed it
+
+> **Status 2026-12-08:** handled. The D-17 exclusion was deployed before the Odoo load (no women SKU reached `online`/`social`; checked by `verify`), and was then superseded by the women product branch (D-20). The analysis below is kept as the reason for D-02.
 
 The local copy is `Sync_layer_Saleor_odoo/prism-sync` on branch `develop`.
 
@@ -191,10 +195,10 @@ flowchart LR
 
   LOAD -->|"XML-RPC: templates, variants,<br/>attributes, stock seed"| ODOO["Odoo 17"]
   LOAD -->|"GraphQL: products, variants,<br/>images, women channel listings"| SAL["Saleor 3.23"]
-  ODOO -->|"existing stock sync<br/>outbox, relay, RabbitMQ, stock worker"| SAL
+  ODOO -->|"existing stock sync + women product sync (D-20)<br/>outbox, relay, RabbitMQ, workers"| SAL
 
   CAT --> IDX["WP4 Indexer"]
-  LOAD -->|"id map: SKU to Saleor ids, slugs"| IDX
+  LOAD -->|"id_map.csv: SKU to Saleor/Odoo ids, slugs"| IDX
   ODOO -->|"read-only SQL, every 2 min:<br/>free stock per SKU"| IDX
   IDX --> SDB[("prism_search DB<br/>search schema:<br/>pgvector + full text")]
 
@@ -212,9 +216,9 @@ flowchart LR
 
 | Component | Runtime | Responsibility |
 |---|---|---|
-| Dataset load (WP1) | Python CLI (pandas), `src/catalog/` | `products.json` → `catalog.csv` (one row per SKU, INR prices) + `attribute_schema.json`. No cleaning, no AI (`phase_1.md`). |
+| Dataset load (WP1) — **done** | Python CLI (pandas), `src/catalog/` | `products.json` → `catalog.csv` (one row per SKU, INR prices) + `attribute_schema.json`. No cleaning, no AI (`phase_1.md`). |
 | ~~Enrichment (WP2)~~ | — | **Removed** (D-04). The number is kept so the other WP numbers stay stable. |
-| Loader (WP3) | Python CLI, idempotent | Writes the catalogue file to Odoo (XML-RPC) and Saleor (GraphQL, with images). Seeds stock. Writes the id map. |
+| Loader (WP3) — **done** | Python CLI, idempotent, `src/loader/` | Wrote the catalogue file to Saleor (GraphQL, with images) and Odoo (XML-RPC), seeded stock, wrote `id_map.csv` (`phase_2.md`). Later Odoo changes reach Saleor through D-20. |
 | `prism_search` DB | PostgreSQL 17 + pgvector, own container | Search schema, id map, search logs. |
 | Indexer (WP4) | Python worker (full build plus incremental mode) | Builds colourway documents from the catalogue file + id map + stock, embeds changed ones (by content hash), refreshes stock every 2 min, runs a nightly reconcile. |
 | Search API (WP5) | FastAPI, internal only | Hybrid retrieval, filters, RRF, optional rerank, business rules, collapse to style, lookups. |
@@ -278,15 +282,15 @@ sequenceDiagram
 | Colourways | 6,186 (product + colour). 1,864 products come in 1 colour, 1,074 in 2–6. | 6,186 search documents. |
 | Variant options | Always `Color` and `Size` | Colour × Size variants map directly to Saleor and Odoo (D-03). |
 | Assortment (category level 2) | Clothing 2,302; Jewellery 325; Clothing Accessories 239; Shoes 53; Handbags 10; Handbag accessories 9. 74 category leaves, 273 `product_type` values (Dress 558, Ring 169, Top 131, Sweater 106…). | All loaded (D-18). The Saleor/Odoo category tree comes from the category path (§6.2). |
-| Text | Plain-text description on every product (median 634 characters, no HTML); `description_html`; `ai_summary` (1–2 sentences) and a FAQ on 2,936 products; 10 tags per product. | Rich text for embeddings and full text. No text clean-up. |
+| Text | Plain-text description on every product (median 634 characters, no HTML); `description_html`; `ai_summary` (1–2 sentences) and a FAQ on 2,936 products; 15–20 tags per product after the 3 internal tags are dropped. | Rich text for embeddings and full text. No text clean-up. |
 | Attributes (metafields) | Filled on about 99%: `material` (311 distinct), `fit` (27), `style` (178), `pattern` (95), `length` (24), `silhouette` (237), `season` (18), `closure` (76), `best_for` (903), `care`. Free text, mixed spelling ("Full length" / "Full-length", "Spring, Summer" / "Spring/Summer"). No neckline or sleeve field; these appear in tags ("v-neck", "long sleeve", "boat neck"). | Used as they are. They become filters through the generated schema (§5). |
-| Colours / sizes | 716 colour names after lower-casing ("Black" 2,939 variants, "Scarlet", "Gum Leaf", "Style A"); 63 size labels after lower-casing (S/M/L/XL, "2XL" and "XXL", "One Size" / "onesize" / "OS", shoes "38(US7)", numeric 4–15, "16W"). | Enum filters from the data. No colour-family or size map (D-11). |
-| Prices | USD, $8.99–$498.99 per variant, median $43.99. 86 products have different prices per variant. No compare-at (sale) prices. | Per-variant INR price (D-08). There is no `on_sale` flag. |
+| Colours / sizes | 716 colour names after lower-casing ("Black" 2,939 variants, "Scarlet", "Gum Leaf", "Style A"); 82 size labels after lower-casing (S/M/L/XL, "2XL" and "XXL", "One Size" / "onesize" / "OS", shoes "38(US7)", numeric 0–15 incl. halves, "16W"; the old generator's 63 left the 19 numeric sizes out). | Enum filters from the data. No colour-family or size map (D-11). |
+| Prices | USD, $8.99–$498.99 per variant, median $43.99. 86 products have different prices per variant (82 after ₹ rounding; in each the price depends on size only or colour only). No compare-at (sale) prices. | Per-variant INR price (D-08). There is no `on_sale` flag. |
 | Stock | `in_stock` flag only (15,839 true, 4,927 false) | Ignored. Random stock seed (D-05). |
 | Reviews | Rating and count on every product (mean rating 4.78) | Display field and a number-range filter ("rated 4.5+"). |
-| Images | 14,102 image URLs on the Shopify CDN (1–6 per product, with alt text) plus `featured_image_url`. 200×200 thumbnails in the repo. | Product photos on cards and product pages. The loader downloads each image once and uploads it to Saleor (§6.2). |
+| Images | 14,102 image URLs on the Shopify CDN (1–8 per product, with alt text; `images[0]` is the featured image; 2,719 alts name a variant colour) plus `featured_image_url`. 200×200 thumbnails in the repo. | Product photos on cards and product pages. The loader downloads each image once and uploads it to Saleor (§6.2). |
 | Vendor | The same supplier on every product | No brand filter. |
-| Noise | Shipping and internal tags on every product ("Ship From Overseas", "Ship from USA", "livo-video"); a few supplier codes in tags | The three shipping/internal tags are dropped in WP1. The rest is left as is. |
+| Noise | Shipping and internal tags: every product has one shipping tag ("Ship From Overseas" 1,872, "Ship from USA" 1,066), "livo-video" on 200; a few supplier codes in tags | The three shipping/internal tags are dropped in WP1. The rest is left as is. |
 
 ### 4.2 What WP1 does
 
@@ -324,6 +328,7 @@ WP1 is specified in full in `docs/phase_1.md`. In short:
   - text with at most `enum_max_unique_values` distinct **lower-cased** values → `enum` with the sorted value list;
   - otherwise → `string` (free text).
 - `enum_max_unique_values` is **800**. The old default of 50 would turn colour, size, product type and category into free text, so they could not be filtered.
+- One change from the old generator: numeric-looking values in a text column stay in the enum list, so ring and shoe sizes (`7`, `8.5`) can be filtered (size: 82 values, not 63; decision 2026-12-08).
 
 Result on the pinned snapshot:
 
@@ -331,7 +336,7 @@ Result on the pinned snapshot:
 |---|---|---|---|
 | `price_inr`, `rating`, `review_count` | number_range | — | variant / style |
 | `color` | enum | 716 | colourway |
-| `size` | enum | 63 | variant |
+| `size` | enum | 82 | variant |
 | `product_type` | enum | 270 | style |
 | `category` | enum | 72 | style |
 | `material` | enum | 311 | style |
@@ -382,6 +387,23 @@ The dataset includes images, so image search is possible later without new data.
 
 ## 6. Loading into Odoo and Saleor, and stock
 
+### 6.0 As built (2026-12-08)
+
+WP3 ran on .76 as specified in `docs/phase_2.md`; `verify` passed 20/20 (`reports/phase_2_verify_20261208_224446.md`). Where the result differs from the design in §6.1–§6.5, this table wins:
+
+| Topic | As built |
+|---|---|
+| Warehouse, zone (OQ-03) | Existing Odoo **S010** "PRISM Online Store" ↔ Saleor **`prism-central-dc`** (added to `women`); shipping zone **India**, "Standard Delivery" at ₹0 in `women` (D-21). No `WOMEN-WH`. |
+| `women` channel | INR, country IN, settings copied from `online`; product types use tax class "India GST (included in price)" |
+| Attribute values | Values that differ only by case or punctuation are merged to one value per slug, named with the most frequent spelling (`Silver`, not `SILVER`): 709 colours, 80 sizes, 309 materials … `catalog.csv` keeps the original text. Same names in Odoo. |
+| Odoo attributes | Separate `W Colour`, `W Size` (variant) and `W Material` … `W Closure` (no_variant), not the shared `Colour`/`Size` |
+| Odoo keys | Category `All / Women` = id **22**; templates carry external id `prism_women.tmpl_<product_id>`; variants `default_code` = SKU; 457 non-existent combinations removed |
+| Images | 14,102 uploaded to Saleor media; 2,719 colour-matched images also assigned to their colour's variants |
+| Slugs | Product slug = dataset handle; 0 clashes (the `-w` rule was not needed) |
+| ID map | `data/processed/id_map.csv` on .76 only (not committed); WP4 loads it into `search.id_map` |
+| Stock | Seeded per SKU with a fixed seed (3,159 SKUs at 0, the rest 1–12) in S010; the stock worker carried it to `prism-central-dc` |
+| After the load | D-17 superseded by D-20 (women product sync). Women orders → Odoo team 1 / pricelist 1. |
+
 ### 6.1 Load order
 
 1. Run `product_sync` exclusion first (D-17). Change the domain in `product_sync.py` to skip templates under the women root category (the category id comes from an `ir.config_parameter`). Odoo must be restarted, and the owner does the restart.
@@ -398,8 +420,8 @@ Every step is idempotent. Re-running it upserts by key (SKU, `externalReference`
 
 | Object | Design |
 |---|---|
-| Channel | `women`, currency INR, default country IN, warehouse `WOMEN-WH`, shipping zone India |
-| Warehouse | `WOMEN-WH` with `externalReference` = the Odoo warehouse code (the stock worker links warehouses by this; `handlers/warehouses.py`) |
+| Channel | `women`, currency INR, default country IN, warehouse `prism-central-dc` (as built, D-21), shipping zone India |
+| Warehouse | The existing `prism-central-dc`, `externalReference` = Odoo code `S010` (the stock worker links warehouses by this; `handlers/warehouses.py`) |
 | Category tree | Root **Women**, then the dataset's `category_path` below "Apparel & Accessories" (for example Women → Clothing → Dresses; Women → Jewelry → Rings). 74 leaves. |
 | Product types | `Women's Apparel` (category level 2 = Clothing), `Women's Footwear` (Shoes), `Women's Accessories` (Jewelry, Clothing Accessories, Handbags…). All three have the variant attributes `w-colour` and `w-size`. Women-specific attributes keep 716 fashion colours out of the shared `colour` attribute. |
 | Variant attributes | `w-colour` (selection, the dataset colour as written), `w-size` (selection, the dataset size as written, sorted by a fixed order: XS…6XL, then numbers, then the rest) |
@@ -414,7 +436,7 @@ Every step is idempotent. Re-running it upserts by key (SKU, `externalReference`
 | Object | Design |
 |---|---|
 | Category | `All / Women / <category path below "Apparel & Accessories">`. `All / Women` is also the D-17 exclusion root. |
-| Variant attributes | `Colour` and `Size` (`create_variant = always`) |
+| Variant attributes | `W Colour` and `W Size` (`create_variant = always`) |
 | Descriptive attributes | material, fit, style, pattern, length, silhouette, season, closure become `create_variant = no_variant` attribute lines with one value each (the dataset string as written). Native, no addon needed. |
 | Template | `name`, `list_price` (the lowest variant `price_inr`), `categ_id`, `description_sale` (dataset description), `sale_ok`, `detailed_type = product` (storable, so stock can be seeded) |
 | Per-variant prices | 86 products have different prices per variant. Where the price depends on size or colour, the loader sets `price_extra` on that template's attribute value (`product.template.attribute.value`). It then checks that every Odoo variant price equals `price_inr` and logs any mismatch. |
@@ -423,11 +445,11 @@ Every step is idempotent. Re-running it upserts by key (SKU, `externalReference`
 
 ### 6.4 ID map
 
-`search.id_map(sku, product_id, colourway_key, odoo_template_id, odoo_product_id, saleor_product_id, saleor_variant_id, saleor_slug, loaded_at, source_commit)` in `prism_search`. `colourway_key` = `product_id` + `--` + the lower-cased colour. The loader writes it and the indexer reads it. It is also the reconciliation source for drift checks.
+`search.id_map(sku, product_id, colourway_key, odoo_template_id, odoo_product_id, saleor_product_id, saleor_variant_id, saleor_slug, loaded_at, source_commit)` in `prism_search`. `colourway_key` = `product_id` + `--` + the lower-cased colour. The loader wrote it as `data/processed/id_map.csv` (on .76); WP4 creates the table and loads the file, and the indexer reads it. It is also the reconciliation source for drift checks.
 
 ### 6.5 Stock seeding (D-05)
 
-- Odoo warehouse `WOMEN-WH`, with stock in its internal stock location, applied as an inventory adjustment (`stock.quant` with `inventory_quantity`, then `action_apply_inventory`) in chunks.
+- Odoo warehouse S010 (as built, D-21), with stock in `S010/Stock`, applied as an inventory adjustment (`stock.quant` with `inventory_quantity`, then `action_apply_inventory`) in chunks.
 - Distribution: **fully random** with a fixed seed, so re-runs give the same numbers. About 15% of variants get 0, so out-of-stock behaviour can be tested; the rest get 1–12. The dataset's `in_stock` flag is ignored.
 - Seed every SKU, and only after the Saleor variants exist. The `stock_sync` cron (every 2 min) emits per SKU and warehouse, and the stock worker sets Saleor stock.
 - Check: 30 minutes after seeding, Saleor `quantityAvailable` equals the Odoo free quantity for a random sample of 200 SKUs.
@@ -509,14 +531,26 @@ The Phase 1 spike runs the golden set against bge-base, bge-small and bge-m3 and
 
 | Change | Trigger | Action |
 |---|---|---|
-| Stock | Every 2 min: read-only SQL on Odoo (the same join as `stock_sync.py`: `stock_quant` → `product_product` → internal locations of `WOMEN-WH`) | Update `variant_stock`, then recompute `sizes_in_stock` and `in_stock` for the affected documents. No re-embedding. |
-| Price, attribute or name change | The loader in update mode after a new snapshot (Phase 1–2), or the publisher job (Phase 3) | Rebuild the document. Re-embed only if `content_hash` changed. |
-| Product removed or unlisted | Loader or publisher | Delete the document. |
+| Stock | Every 2 min: read-only SQL on Odoo (the same join as `stock_sync.py`: `stock_quant` → `product_product` → internal locations of **S010**, **restricted to templates under `All / Women` (category 22, child_of)**, because S010 also holds `online`/`social`/`outlet`/`fmcg` stock) | Update `variant_stock`, then recompute `sizes_in_stock` and `in_stock` for the affected documents. No re-embedding. |
+| Price, attribute or name change | An Odoo edit, carried to Saleor by D-20; or the loader after a new snapshot | Rebuild the document. Re-embed only if `content_hash` changed. Where the indexer reads these changes from is open (OQ-09). |
+| New product created in Odoo | D-20 creates it in Saleor (`externalReference` `odoo-tmpl-<id>`) | It is not in `catalog.csv` and has no `ai_summary` or tags; how it enters the index is open (OQ-09). |
+| Product removed or unlisted | An Odoo archive (D-20 removes the `women` listing) or the loader | Delete the document. |
 | Drift | Nightly reconcile against `id_map` + Saleor (published, listed in `women`) | Fix and log differences. |
 
 ### 7.5 Full re-index
 
 A full build writes `search.colourway_doc_vN`, runs the eval smoke set (§10.4) against it, and then switches the view `search.colourway_doc_live` in one transaction. The previous table is kept for a fast rollback. It runs when the embedding model, the attribute schema (`schema_hash`), the dataset snapshot or the document template changes.
+
+### 7.6 Inputs for WP4 planning (state on 2026-12-08)
+
+| Input | Where | Note |
+|---|---|---|
+| `catalog.csv` (20,766 rows), `attribute_schema.json` | Repo `data/processed/` on .76 and locally (re-generated by Phase 1, identical SHA-256) | Source of document text and filter values |
+| `id_map.csv` | .76 only | Saleor product/variant ids and slugs, Odoo ids |
+| Saleor | `women` channel, 2,938 products, images on Saleor media, stock in `prism-central-dc` | Card image URLs come from Saleor media (R-02 closed) |
+| Odoo | `All / Women` = category 22; stock in S010/Stock | Stock query must filter by category, not warehouse (D-21) |
+| Server | Docker (snap) with 117 GB free on its volume; Odoo `workers=3`, `limit_time_real=600` | CPU/RAM for Postgres 17 + pgvector and two services still to confirm (OQ-05) |
+| Known gaps | `price_extra` edits in Odoo do not reach Saleor; storefront product pages are cached up to 1 h | The index should take prices from one agreed source (OQ-09); live stock check on shown cards stays (D-16) |
 
 ---
 
@@ -580,7 +614,7 @@ The chat LLM receives one tool, with a strict schema. The **filter part is gener
         "properties": {
           "product_type": {"type": "array", "items": {"enum": ["dress", "midi dress", "ring", "...270 values from the schema..."]}},
           "color":        {"type": "array", "items": {"enum": ["black", "burgundy", "scarlet", "...716 values..."]}},
-          "size":         {"type": "array", "items": {"enum": ["s", "m", "2xl", "xxl", "one size", "...63 values..."]}},
+          "size":         {"type": "array", "items": {"enum": ["s", "m", "2xl", "xxl", "one size", "...82 values..."]}},
           "length":       {"type": "array", "items": {"enum": ["midi", "maxi", "mini", "...24 values..."]}},
           "material":     {"type": "array", "items": {"enum": ["cotton", "cotton, polyester", "...311 values..."]}},
           "...":          "one array per enum column: category, fit, style, pattern, silhouette, season, closure",
@@ -640,7 +674,7 @@ The state is shown to the model as a short system block on each turn.
 
 ### 8.7 Storefront
 
-- **Separate deployment of the Paper storefront** for the women's store with `NEXT_PUBLIC_DEFAULT_CHANNEL=women` (or `STOREFRONT_CHANNELS=women`). Channel routing already exists in `src/config/channels.ts` and `[channel]/layout.tsx`.
+- **Separate deployment of the Paper storefront** for the women's store — **live since 2026-12-08** at `http://172.27.133.76:8302/` (redirects to `/en/women`; `/opt/prism-storefront`, branch `feat/women-storefront` commit `f2f98f3d`, systemd `prism-storefront-women`, `.env.women`). A per-channel navbar shows the "Women" menu (6 categories) only on 8302; 8301 shows FMCG; 8300 (`online`) hides Women. Product pages are cached for up to 1 hour unless Saleor webhooks revalidate them.
 - **Chat widget.** Mount it in `src/app/(storefront)/[locale]/[channel]/(main)/layout.tsx`, next to the cart drawer slot. It reads `locale` and `channel` from params.
 - **Proxy route** `src/app/api/chat/route.ts`. It forwards to the chat service with a server-side token, keeps the session id in a cookie, and streams SSE.
 - **Cards** link to `/{locale}/women/products/{slug}?variant={variant_id}`, so the product page opens on the matched colour and size.
@@ -716,10 +750,10 @@ The same golden set runs against lexical-only, dense-only, hybrid, hybrid + rera
 
 | Concern | Today | With this design |
 |---|---|---|
-| Product ownership | Odoo owns products and pushes them to Saleor through prism-sync. | For the women catalogue, the loader (later the publisher) writes both Odoo and Saleor from the pinned dataset snapshot. Odoo stays the system of record after go-live. |
-| prism-sync | Product, stock, customer and order flows | **Unchanged except:** a category exclusion in `product_sync.py` (D-17), and the women warehouse linked by `externalReference`. Stock, orders and customers work as today. Women orders go to Odoo through the existing order flow. Check the channel → team/pricelist map in `deploy/order-worker.example.json` (WP0). |
+| Product ownership | Odoo owns products and pushes them to Saleor through prism-sync. | The loader wrote the women catalogue to both Odoo and Saleor once (done). Odoo is now the system of record; its changes reach the `women` channel through D-20. |
+| prism-sync | Product, stock, customer and order flows | **As built:** a women branch in `product_sync.py` + `women_products.py` handler (D-20, superseding the D-17 exclusion); `women` → Odoo team 1 / pricelist 1 in `deploy/order-worker.json` (not in git; tested with Saleor #352056 → Odoo S351981). Stock and customers work as today. |
 | Saleor | `online`, `social`, `fmcg` channels; apparel types with `colour`/`size` | New `women` channel, warehouse, shipping zone, category tree, product types and `w-*` attributes. The other channels are untouched. |
-| Storefront | One deployment, `default-channel` | A second deployment for `women` with the chat widget. |
+| Storefront | Deployments on 8300 (`online`) and 8301 (`fmcg`) | A third deployment for `women` on 8302 (live); the chat widget is still to build (WP7). |
 | MCP server | Tools for voice, enrichment, promo | No change in v1. `search_catalog` tool in Phase 3. |
 | Databases | Odoo, Saleor, prism_sync | New `prism_search` (its own container and credentials). Read-only access to Odoo for stock. |
 | LLM | LiteLLM gateway | Same gateway, for chat only (no batch enrichment). |
@@ -735,32 +769,35 @@ The same golden set runs against lexical-only, dense-only, hybrid, hybrid + rera
 | ID | Risk | Impact | Mitigation |
 |---|---|---|---|
 | R-01 | The dataset's descriptions, summaries and attributes are AI-written marketing copy, and are not checked by us | A reply can repeat a wrong claim (for example a material) | Replies use only card data (D-15). Spot-check 50 products in WP1. Show the dataset text as is, with no extra claims. |
-| R-02 | Source images live on the Livostyle Shopify CDN and can disappear when products are unpublished | Broken images in the shop | The loader downloads every image once and uploads it to Saleor (§6.2). Saleor serves its own copies. |
-| R-03 | `product_sync` adopts the directly-loaded variants | Women products show up in `online`/`social`; descriptions are overwritten | D-17 exclusion before loading; check how `SKU-AP…` coexists (WP0) |
-| R-04 | Odoo creates Colour × Size combinations that don't exist | Phantom variants, wrong stock | The loader removes them and checks counts (§6.3) |
+| R-02 | Source images live on the Livostyle Shopify CDN and can disappear when products are unpublished | Broken images in the shop | **Closed:** the loader uploaded all 14,102 images to Saleor (§6.0). Saleor serves its own copies. |
+| R-03 | `product_sync` adopts the directly-loaded variants | Women products show up in `online`/`social`; descriptions are overwritten | **Closed:** D-17 was live before the Odoo load; `verify` found 0 women SKUs in the product outbox; now replaced by D-20 |
+| R-04 | Odoo creates Colour × Size combinations that don't exist | Phantom variants, wrong stock | **Closed:** the loader removed 457 combinations; Odoo has exactly 20,766 active women variants (`verify`) |
 | R-05 | Vocabulary mismatch (US catalogue, Indian shoppers) | Missed queries | Synonym map, Indian-vocabulary eval slice, query logs reviewed weekly |
-| R-06 | Free-text attribute values (716 colours, 63 sizes, compound materials) and no fixed vocabulary | Filters miss products ("red" vs "scarlet", "XXL" vs "2XL") or the LLM picks wrong values | D-19 multi-value selection; server-side check against the schema; the value-mapping eval slice and metric (§10); the relaxation ladder drops a filter that returns nothing |
+| R-06 | Free-text attribute values (716 colours, 82 sizes, compound materials) and no fixed vocabulary | Filters miss products ("red" vs "scarlet", "XXL" vs "2XL") or the LLM picks wrong values | D-19 multi-value selection; server-side check against the schema; the value-mapping eval slice and metric (§10); the relaxation ladder drops a filter that returns nothing |
 | R-07 | Stock in the index is up to about 4 min stale (2 min Odoo cron + 2 min refresh) | A card says available, the product page says sold out | Live Saleor check for the cards shown (D-16) |
 | R-08 | The pinned snapshot ages; the live upstream catalogue keeps changing | Demo products differ from the live Livostyle site | Accepted for the POC (D-10). Re-pull on purpose and re-run WP1, WP3 and WP4. |
-| R-09 | USD→INR prices look unrealistic | Odd price filters | Configurable FX and rounding; client sign-off (OQ-02) |
-| R-10 | Odoo changes after go-live don't reach Saleor (no product sync for this catalogue) | Drift between Odoo and Saleor | Phase 3 publisher job (an Odoo watermark on the women category → Saleor upsert + re-index), nightly reconcile |
-| R-11 | Bulk XML-RPC hits Odoo worker time limits | Partial loads | Chunking, idempotent re-runs, check `limit_time_real` (WP0) |
+| R-09 | USD→INR prices look unrealistic | Odd price filters | Configurable FX and rounding; FX 88 accepted for the demo (OQ-02) |
+| R-10 | Odoo changes after go-live don't fully reach Saleor or the index | Drift between Odoo, Saleor and the index | **Mostly mitigated by D-20** (name, price, archive, new products). Remaining: `price_extra` edits don't trigger the sync; images, attributes and category of known products are not updated; the index needs its own update path (OQ-09); nightly reconcile (§7.4) |
+| R-11 | Bulk XML-RPC hits Odoo worker time limits | Partial loads | **Closed:** the full load completed with chunking and idempotent re-runs (`limit_time_real` = 600) |
 | R-12 | The gateway has no Haiku 5.5, Sonnet 5.5 or embeddings | Higher cost or a model change | Cost is small either way (§9); local embeddings (D-12) |
-| R-13 | Third-party content: the product names, copy and photos are a real US retailer's catalogue. The MIT licence covers the repository; the photos may also involve supplier rights. | Using it in a public or client-facing shop may need permission | Use it for internal and client demos only, and do not present it as the client's own catalogue. Confirm before any public use (OQ-01). |
+| R-13 | Third-party content: the product names, copy and photos are a real US retailer's catalogue. The MIT licence covers the repository; the photos may also involve supplier rights. | Using it in a public or client-facing shop may need permission | Use it for internal and client demos only, and do not present it as the client's own catalogue. Accepted for the demo (OQ-01); confirm again before any public use. |
 | R-14 | Large enum lists in the tool schema (about 2,100 values) | Higher token use; the model may pick near-miss values | Prompt caching; server-side validation; OQ-08 |
+| R-15 | Storefront product pages are cached for up to 1 hour | A page can show an old price or availability after an Odoo change | Saleor webhooks to revalidate pages; live stock check in chat cards (D-16) |
 
 ### 12.2 Open questions
 
 | ID | Question | Owner | Needed by |
 |---|---|---|---|
-| OQ-01 | Is the open Livostyle dataset acceptable for the client demo, and will the client's own catalogue replace it later? If it will, the Magento preprocessing and enrichment design (v1.0 of this document) comes back. | Client / PM | Phase 1 |
-| OQ-02 | Which USD→INR rate and rounding rule should we use? (Placeholder: FX 88, `ceil(usd × FX / 100) × 100 − 1`.) | Client / PM | WP1 |
-| OQ-03 | Which Odoo warehouse and Saleor shipping zone serve the women channel? | Ops | WP3 |
+| OQ-01 | Is the open Livostyle dataset acceptable for the client demo, and will the client's own catalogue replace it later? If it will, the Magento preprocessing and enrichment design (v1.0 of this document) comes back. **Answered 2026-12-08: accepted for the demo.** Replacement later is still open. | Client / PM | Phase 1 |
+| OQ-02 | Which USD→INR rate and rounding rule should we use? (Placeholder: FX 88, `ceil(usd × FX / 100) × 100 − 1`.) **Answered: FX 88 with that rounding.** | Client / PM | WP1 |
+| OQ-03 | Which Odoo warehouse and Saleor shipping zone serve the women channel? **Answered: S010 / `prism-central-dc`, zone India (D-21).** | Ops | WP3 |
 | OQ-04 | Which models does the LiteLLM gateway offer (Haiku 4.5/5.5, Sonnet 5.5, embeddings), with what rate limits? | Platform | WP6 |
-| OQ-05 | Server resources for the new containers (CPU, RAM, disk, Docker access)? | Platform | WP0 |
+| OQ-05 | Server resources for the new containers (CPU, RAM, disk, Docker access)? **Partly answered:** Docker (snap) present, 117 GB free on its volume; CPU and RAM still to check. | Platform | WP4 |
 | OQ-06 | How was the `SKU-AP…` apparel catalogue loaded, and why doesn't `product_sync` disturb it? | Team | WP0 |
-| OQ-07 | Where is the women storefront hosted, and on what domain? | Team | WP7 |
+| OQ-07 | Where is the women storefront hosted, and on what domain? **Hosted on .76:8302**; a public domain is still open. | Team | WP7 |
 | OQ-08 | Is the schema threshold of 800 right, or should some columns (for example `material` or `silhouette`) stay free text to keep the tool schema small? Is D-19 (multi-value OR) accepted? | Team | WP5 |
+| OQ-09 | WP4: where does the indexer read product data from — `catalog.csv` + `id_map.csv` only, or also Odoo/Saleor so that products created or changed in Odoo after the load (D-20) are indexed? Which price is authoritative while `price_extra` edits don't sync? | Team | WP4 |
+| OQ-10 | Should prism-sync also sync per-size/colour `price_extra` edits (today only product/template edits trigger it)? | Team | Phase 2 |
 
 ---
 
@@ -771,7 +808,9 @@ The same golden set runs against lexical-only, dense-only, hybrid, hybrid + rera
 | **0. Groundwork** (2–3 days) | WP0 server checks; first draft of the golden set; answers to OQ-01, OQ-02 and OQ-04 | Checklist in Appendix F done |
 | **1. MVP / demo** (about 2–3 weeks) | WP1 dataset load (`phase_1.md`); WP3 loader (Saleor with images, Odoo, stock, D-17); WP4 index (full build + stock refresh); WP5 search API (no rerank); WP6 chat v1; WP7 widget in the women storefront; WP8 baseline eval | MVP targets in §10.2; a demo script of 10 conversations passes; zero grounding errors |
 | **2. Hardening** (2–3 weeks) | Reranker spike, ParadeDB spike (if lexical lags), synonym tuning from logs, relaxation ladder tuning, D-19 tuning from the value-mapping metric, Langfuse dashboards, hybrid search on the storefront search page | Production retrieval targets met offline; p95 latency targets met under a 20 RPS load test |
-| **3. Production** | Publisher job (Odoo → Saleor + re-index) for new and changed products; monitoring and alerts; A/B test (10% traffic); `search_catalog` MCP tool for voice; image embeddings as a third RRF list (§5.5); new-item exposure slots; click-log learning (fine-tune after 50k pairs) | Online lift is statistically significant; drift checks stay clean for 2 weeks |
+| **3. Production** | Re-index path for products created or changed in Odoo (the Saleor side is covered by D-20; images and attributes of known products are not);  monitoring and alerts; A/B test (10% traffic); `search_catalog` MCP tool for voice; image embeddings as a third RRF list (§5.5); new-item exposure slots; click-log learning (fine-tune after 50k pairs) | Online lift is statistically significant; drift checks stay clean for 2 weeks |
+
+**Status 2026-12-08:** Phase 0 checks done for WP3 (`reports/phase_2_server_checks.md`; LiteLLM items open). Phase 1: WP1 ✅, WP3 ✅, women order routing ✅, women product sync ✅ (D-20), WP7 storefront deployed (widget pending). **Next: WP4.**
 
 **How success is measured:** the offline targets in §10.2 gate each phase. In production, the primary metric is **add-to-cart rate from chat sessions**, with guardrails on zero grounding errors, zero-result rate and p95 latency.
 
@@ -783,11 +822,11 @@ Each work package is self-contained. A handoff prompt should include the WP text
 
 | WP | Goal | Inputs | Outputs | Reuse | Acceptance |
 |---|---|---|---|---|---|
-| **WP0** Server checks | Confirm the assumptions in Appendix F | Server access | A filled-in checklist + notes | — | Every item answered; blockers raised |
-| **WP1** Dataset load | Pinned JSON → catalogue file + attribute schema (§4, §5, `phase_1.md`) | `data/raw/livostyle/products.json` (commit `0ce98ce`), FX config | `data/processed/catalog.csv`, `attribute_schema.json`, run log | `csv_schema_generator.py` logic, `src/common/` | 20,766 rows from 2,938 products; unique SKUs; schema matches §5.2; repeatable output |
+| **WP0** Server checks | Confirm the assumptions in Appendix F. **Done for WP3** (`reports/phase_2_server_checks.md`); items 9–12 remain for WP4–WP7 | Server access | A filled-in checklist + notes | — | Every item answered; blockers raised |
+| **WP1** Dataset load | **Done.** Pinned JSON → catalogue file + attribute schema (§4, §5, `phase_1.md`) | `data/raw/livostyle/products.json` (commit `0ce98ce`), FX config | `data/processed/catalog.csv`, `attribute_schema.json`, run log | `csv_schema_generator.py` logic, `src/common/` | 20,766 rows from 2,938 products; unique SKUs; schema matches §5.2; repeatable output |
 | ~~WP2~~ | **Removed** (no AI enrichment, D-04) | — | — | — | — |
-| **WP3** Loader | Saleor + Odoo + stock (§6) | `catalog.csv`, Saleor app token, Odoo integration user | Saleor setup, products and images, Odoo templates and variants, stock, `id_map`, the D-17 patch | `saleor_image_upload.py` (GraphQL batching, image upload), `odoo_xmlrpc.py` pattern | Odoo variant count = Saleor variant count = 20,766; every product has its images; variant prices match; stock sample matches (§6.5); `online`/`social` untouched |
-| **WP4** Index | `prism_search` DB + indexer (§7) | `catalog.csv`, `attribute_schema.json`, `id_map`, Odoo read-only DSN | Schema, a full build, a 2-minute stock refresh, a nightly reconcile, a view swap | — | 6,186 documents; stock refresh < 10 s; re-run only re-embeds changed documents |
+| **WP3** Loader | **Done** (`phase_2.md`, `src/loader/`, verify 20/20). Saleor + Odoo + stock (§6) | `catalog.csv`, Saleor app token, Odoo integration user | Saleor setup, products and images, Odoo templates and variants, stock, `id_map`, the D-17 patch | `saleor_image_upload.py` (GraphQL batching, image upload), `odoo_xmlrpc.py` pattern | Odoo variant count = Saleor variant count = 20,766; every product has its images; variant prices match; stock sample matches (§6.5); `online`/`social` untouched |
+| **WP4** Index | **Next.** `prism_search` DB + indexer (§7, inputs in §7.6, OQ-09) | `catalog.csv`, `attribute_schema.json`, `id_map.csv` (on .76), Odoo read-only DSN | Schema, a full build, a 2-minute stock refresh, a nightly reconcile, a view swap | — | 6,186 documents; stock refresh < 10 s; re-run only re-embeds changed documents |
 | **WP5** Search API | Hybrid retrieval (§8.1–8.4) | Index, `attribute_schema.json` | FastAPI service with search, lookup, style and facets endpoints; filters built from the schema | — | p95 < 150 ms (no rerank) on 1k sampled queries; golden set baseline recorded |
 | **WP6** Chat service | Conversation + grounding (§8.4–8.6) | Search API, `attribute_schema.json`, gateway, Redis | FastAPI SSE service; tool schema generated from the attribute schema | `prism_voice_backend` agent, session, tracing, claims, leaks; old POC extraction rules | Multi-turn scripts pass; zero grounding errors on the eval; p95 turn < 6 s |
 | **WP7** Storefront | Women channel deployment + widget (§8.7) | Storefront repo, chat service URL | Widget, proxy route, deployment config | Paper storefront channel config | Demo script passes end to end in the browser |
@@ -854,6 +893,8 @@ There is no hand-written taxonomy. The source of truth is `data/processed/attrib
 Removed in v2.0 (no AI enrichment, D-04).
 
 ## Appendix F. Verify on the server (WP0 checklist)
+
+> **Status 2026-12-08:** items 1 (disk), 2, 3, 4, 5, 6, 7 and 13 were answered for WP3 in `reports/phase_2_server_checks.md`; item 8 was done afterwards (women order mapping); item 11 is partly answered (storefront on .76:8302). Items 1 (CPU/RAM for new containers), 9, 10 and 12 are still open for WP4–WP6.
 
 | # | Check | Why |
 |---|---|---|
