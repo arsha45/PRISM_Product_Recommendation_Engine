@@ -2,13 +2,13 @@
 
 | Item | Value |
 |---|---|
-| Version | **2.0** (2026-12-10). Replaces PRD v1.0, the PDF `Hybrid_Semantic_Product_Search_PRD.pdf` (2026-12-02, written for a 67,000-product client CSV), which is kept as history. §8 lists what changed. |
-| Status | Draft for review |
+| Version | **2.0** (2026-12-10; facts updated 2026-12-11 to the as-built WP4 state). Replaces PRD v1.0, the PDF `Hybrid_Semantic_Product_Search_PRD.pdf` (2026-12-02, written for a 67,000-product client CSV), which is kept as history. §8 lists what changed. |
+| Status | Draft for review. Phase 1, Phase 2 and WP4 are built (§7). |
 | Catalogue | Livostyle open women's fashion dataset (MIT), pinned commit `0ce98ce`: **2,938 products, 6,186 product + colour combinations, 20,766 SKUs**, loaded into Odoo and the Saleor `women` channel (done 2026-12-08) |
 | Primary architecture | Hybrid retrieval: dense vectors + full-text keyword search, fused with RRF, hard filters inside both lists |
 | Stack | Python, FastAPI, **PostgreSQL + pgvector** (new database `PRISM_Product_Search` in an existing PostgreSQL), local embedding model on CPU |
 | Latency | Search API p95 < 150 ms without reranker (production < 200 ms with it); chat turn p95 < 5 s |
-| Design detail | `docs/prd_architecture.md`: the architecture and design document (version 2.2, formerly `hybrid_search_architecture.md`). Index spec: `docs/wp4_index.md` |
+| Design detail | `docs/prd_architecture.md`: the architecture and design document (version 2.3, formerly `hybrid_search_architecture.md`). Index spec: `docs/wp4_index.md` |
 
 ---
 
@@ -105,7 +105,7 @@ Shopper ─> chat widget ─> chat service ─(tool call: query + filters)─> s
 ```
 src/catalog/        # Phase 1: dataset → catalog.csv + attribute_schema.json   (done)
 src/loader/         # Phase 2: catalogue → Saleor + Odoo + stock + id_map       (done)
-src/search_index/   # WP4: PRISM_Product_Search build, stock refresh, shop sync, query tool, model test
+src/search_index/   # WP4: PRISM_Product_Search build, swap, stock refresh, shop sync, query tool, verify, watch, model test (done)
 search API          # WP5: /v1/search, /v1/lookup, /v1/styles/{id}, /v1/facets
 chat service        # WP6: SSE chat, tool call, grounding guards
 storefront widget   # WP7: chat widget + proxy route in the women storefront (:8302)
@@ -128,6 +128,8 @@ Retrieval (did the right product reach the pool?) is measured separately from ra
 | Grounding | Invented products / wrong price or stock statements | **0 / 0** | **0 / 0** |
 | Latency | Search API p95; full chat turn p95 | < 300 ms; < 6 s | < 200 ms; < 5 s |
 | Online | Card CTR, add-to-cart from chat, conversion | baseline | significant lift in A/B (10%) |
+
+**Where the index stands (WP4, 2026-12-11):** on the 40 reviewed seed queries, hybrid search scores **Recall@50 0.810 and NDCG@10 0.687**, below the MVP targets above. SKU lookup is exact, and the hybrid SQL takes 34 ms p95. These numbers come from search alone: no query understanding (filters, synonyms), no reranker, and a small seed set rather than WP8's golden set. Those three come next and decide whether MVP is met (`wp4_index.md` §7.3, §9.1).
 
 ## 7. Rollout
 
