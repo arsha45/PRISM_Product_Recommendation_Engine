@@ -97,11 +97,23 @@ pytest tests/loader -q                                        # fakes only, no l
 Known gaps: a per-size/colour `price_extra` change in Odoo does not trigger the product sync (only product and
 template edits do); storefront product pages are cached for up to an hour unless Saleor webhooks revalidate them.
 
-## Next: WP4 search index
+## WP4 search index (built 2026-12-11)
 
-Spec (draft, decisions 2026-12-10): [`docs/wp4_index.md`](docs/wp4_index.md). Runs on .26 (later .173) with a new
-`PRISM_Product_Search` database in the existing PostgreSQL. It reads Saleor's public API and Odoo stock (read-only) on .76, and
-chooses the embedding model by a test. Requirements: [`docs/prd_requirements.md`](docs/prd_requirements.md) (PRD v2; the PDF is v1).
+Spec and as-run results: [`docs/wp4_index.md`](docs/wp4_index.md). Runs on .26 (later .173) with a new
+`PRISM_Product_Search` database in the existing PostgreSQL. It reads Saleor's public API and Odoo stock (read-only) on .76,
+and never writes to either. The model test chose `google/embeddinggemma-2`. Index version 2 is live: one entry per product +
+colour (6,186), hybrid search (meaning + keywords, RRF), every §9 check passing. Requirements:
+[`docs/prd_requirements.md`](docs/prd_requirements.md) (PRD v2; the PDF is v1).
+
+```bash
+pip install -r requirements.txt -r requirements-index.txt     # torch from the CPU index, see requirements-index.txt
+python3 -m src.search_index.run query "red midi dress" --filters '{"price_inr": {"$lte": 3000}}'   # try searches (no text: a prompt)
+python3 -m src.search_index.run stock          # Odoo free stock → live index
+python3 -m src.search_index.run shop-sync      # new, renamed, removed products and prices from the shop
+python3 -m src.search_index.run verify         # every check, read-only
+python3 -m src.search_index.run watch          # stock every SEARCH_STOCK_EVERY_MINUTES (30), shop-sync nightly; Ctrl-C stops
+```
+
 The loader's `verify` outbox check was updated for the women product sync (D-20): women rows are expected, rows that cross between `women` and the other channels fail (see `docs/phase_2.md` §8).
 
 ## Layout
@@ -112,5 +124,8 @@ src/catalog/       config/config.json, flatten.py, schema_generator.py, pipeline
 src/loader/        config/config.json, one module per step, Saleor/Odoo clients, plan, verify, run.py (Phase 2)
 tests/catalog/     unit tests + full run on the snapshot
 tests/loader/      unit tests of the loader with fake Saleor/Odoo clients
+src/search_index/  config/config.json, shop, build, swap, stock, shop_sync, query, index_checks, verify, watch, model_test, run.py (WP4)
+tests/search_index/ unit tests of the pure parts (no live calls)
+evals/wp4_model_test/ the 40 reviewed test queries and their graded products
 reports/           Phase 2 run reports (one per step run) and the pre-load baseline
 ```

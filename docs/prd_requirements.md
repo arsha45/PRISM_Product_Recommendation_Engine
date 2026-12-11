@@ -64,7 +64,7 @@ In one PostgreSQL database:
 - Cold start: text relevance + rating at launch. Exposure slots for new items once there is traffic.
 
 ### FR-6: Freshness (new in v2)
-- **Stock** from Odoo by read-only SQL every 2 minutes (configurable), payload-only.
+- **Stock** from Odoo by read-only SQL every 30 minutes (configurable; changed 2026-12-11 from 2), payload-only.
 - **Shop sync:** the index follows the Saleor `women` channel for **new, renamed and removed products** and **prices**. Nightly for now, configurable.
 - **Price shown = the Saleor `women` price**, what checkout charges. Odoo/Saleor price differences are reported, not hidden.
 - The chat checks live Saleor stock for the cards it shows.
@@ -136,7 +136,7 @@ Retrieval (did the right product reach the pool?) is measured separately from ra
 | Phase 1 | Dataset → catalogue + attribute schema | **Done** (2026-12-08) |
 | Phase 2 | Load into Saleor (`women` channel, images) and Odoo, seed stock | **Done**, verified 20/20 |
 | — | Women storefront on .76:8302; women order routing; prism-sync women product sync | **Done** |
-| WP4 | Search index on .26: model test, build, stock refresh, shop sync, query tool | **Next** (`wp4_index.md`) |
+| WP4 | Search index on .26: model test, build, stock refresh, shop sync, query tool | **Built 2026-12-11** (`wp4_index.md`) |
 | WP5–WP8 | Search API, chat service, widget, full eval | Planned |
 | Hardening | Reranker, BM25 spike, synonym tuning from logs, load test | After MVP |
 | Production | Move to .173, monitoring, A/B test, voice tool, image search, fine-tuning after 50k interactions | Later |

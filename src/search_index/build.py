@@ -1,11 +1,13 @@
 """``build``: a new index version ``search.colourway_doc_v<N>`` (wp4_index.md §6.1, §9).
 
-1. Check inputs (catalogue and schema SHA-256, ``search.id_map`` loaded).
-2. Read the Saleor ``women`` channel in full (public API, no token).
-3. Read Odoo free stock (read-only session) into ``search.variant_stock``.
-4. Build one entry per product + colour; take embeddings from the cache, embed only the missing ones.
-5. Write the version table and its indexes; record it in ``search.index_version``.
-6. Run the §9 checks and the P-6 gate against the new version.
+1. ``gather``: check inputs, read the Saleor ``women`` channel in full (public API, no token) and Odoo
+   free stock (read-only session), and assemble what the shop holds now: catalogue entries without
+   archived SKUs, plus products and SKUs added in Odoo (D-6, ``shop.py``). ``shop-sync`` and ``verify``
+   use the same function.
+2. Take embeddings from the cache, embed only the missing ones.
+3. Write ``search.variant_stock``, the shop rows of ``search.id_map``, the version table and its
+   indexes; record it in ``search.index_version``.
+4. Run the §9 checks and the P-6 gate against the new version (``index_checks.py``).
 
 The live view is never touched: ``swap`` does that after the user's OK. Writes only to the local
 ``PRISM_Product_Search`` database. With ``--dry-run`` it reads everything, reports how many entries
@@ -28,6 +30,7 @@ from src.common.csv_io import read_csv, sha256_file
 from src.search_index import embedder as emb
 from src.search_index import odoo_ro
 from src.search_index.entries import Entry, build_entries
+from src.search_index.shop import ShopState, shop_state, unknown_values
 from src.search_index.text import content_hash, embed_text, lexical_parts
 
 logger = logging.getLogger(__name__)
@@ -49,6 +52,7 @@ class SaleorVariant:
     media_ids: list[str] = field(default_factory=list)
     updated_at: str = ""
     external_reference: str = ""
+    created: str = ""
 
 
 def saleor_index(products) -> tuple[dict[str, SaleorVariant], dict[str, list[str]]]:
@@ -64,7 +68,8 @@ def saleor_index(products) -> tuple[dict[str, SaleorVariant], dict[str, list[str
             variants[v["sku"]] = SaleorVariant(
                 v["sku"], v["id"], p["id"], p["slug"], p["name"],
                 float(price["amount"]) if price.get("amount") is not None else None,
-                [m["id"] for m in v.get("media") or []], p.get("updatedAt") or "", p.get("externalReference") or "")
+                [m["id"] for m in v.get("media") or []], p.get("updatedAt") or "", p.get("externalReference") or "",
+                p.get("created") or "")
     return variants, media
 
 
@@ -114,6 +119,8 @@ class Doc:
     hash: str
     lex: dict[str, str]
     saleor_updated_at: str
+    created_at: str = ""                       # Saleor's, used when the catalogue has none (shop entries)
+    shop_skus: list[str] = field(default_factory=list)   # SKUs added in Odoo (→ search.id_map, source 'shop')
 
 
 def assemble(entries: list[Entry], sku_size: dict[str, str], variants: dict[str, SaleorVariant],
@@ -143,7 +150,7 @@ def assemble(entries: list[Entry], sku_size: dict[str, str], variants: dict[str,
         docs.append(Doc(e, name, first.product_id if first else None, first.slug if first else None, variant_ids,
                         prices, path, matched, sizes_in_stock, attrs_of(e.fields, et["filter_columns"]), text,
                         content_hash(et["template_version"], model, text), lexical_parts(fields, et["lexical"]),
-                        first.updated_at if first else ""))
+                        first.updated_at if first else "", first.created if first else ""))
     return docs
 
 
@@ -201,61 +208,91 @@ def write_stock(conn, stock: dict[str, float], sku_doc: dict[str, str], sku_size
     return len(sku_doc)
 
 
+def write_shop_id_map(conn, docs: list[Doc], variants: dict[str, SaleorVariant]) -> int:
+    """Replace the ``source = 'shop'`` rows of ``search.id_map`` (SKUs added in Odoo after the load, D-11)."""
+    now = datetime.now(timezone.utc)
+    rows = [(s, d.entry.product_id, d.entry.doc_id, variants[s].product_id, variants[s].variant_id, variants[s].slug,
+             now) for d in docs for s in d.entry.codes if s in d.shop_skus]
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute("DELETE FROM search.id_map WHERE source = 'shop'")
+        cur.executemany("INSERT INTO search.id_map (sku, product_id, colourway_key, saleor_product_id, "
+                        "saleor_variant_id, saleor_slug, source, loaded_at) VALUES (%s, %s, %s, %s, %s, %s, 'shop', %s)",
+                        rows)
+    return len(rows)
+
+
+ROW_COLUMNS = ("doc_id, product_id, source, saleor_product_id, saleor_slug, name, colour_name, attrs, price_inr, "
+               "price_max_inr, variant_prices, rating, review_count, sizes, sizes_in_stock, in_stock, variant_ids, "
+               "image_path, colour_count, codes, embed_text, lex_tsv, embedding, content_hash, embed_model, "
+               "schema_hash, created_at, saleor_updated_at")
+
+
+def insert_rows(cur, table: str, docs: list[Doc], matrix: np.ndarray, model: str, schema_hash: str) -> None:
+    """COPY documents into a version table, then fill ``lex_tsv`` (weights A/B/C)."""
+    from psycopg.types.json import Jsonb
+    with cur.copy(f"COPY search.{table} ({ROW_COLUMNS}) FROM STDIN") as cp:
+        for d, vec in zip(docs, matrix):
+            e, f = d.entry, d.entry.fields
+            cp.write_row((
+                e.doc_id, e.product_id, e.source, d.saleor_product_id, d.saleor_slug, d.name, e.colour_name,
+                Jsonb(d.attrs), min(d.variant_prices.values()), max(d.variant_prices.values()),
+                Jsonb(d.variant_prices), f.get("rating") or None, f.get("review_count") or None, e.sizes,
+                d.sizes_in_stock, bool(d.sizes_in_stock), Jsonb(d.variant_ids), d.image_path, e.colour_count,
+                e.codes, d.text, "", "[" + ",".join(f"{x:.8g}" for x in vec) + "]", d.hash, model,
+                schema_hash, f.get("created_at") or d.created_at or None, d.saleor_updated_at or None))
+    cur.execute("CREATE TEMP TABLE IF NOT EXISTS build_lex (doc_id text PRIMARY KEY, a text, b text, c text) "
+                "ON COMMIT DROP")
+    cur.execute("TRUNCATE build_lex")
+    with cur.copy("COPY build_lex (doc_id, a, b, c) FROM STDIN") as cp:
+        for d in docs:
+            cp.write_row((d.entry.doc_id, d.lex.get("A", ""), d.lex.get("B", ""), d.lex.get("C", "")))
+    cur.execute(f"""UPDATE search.{table} t SET lex_tsv =
+                      setweight(to_tsvector('english', coalesce(l.a, '')), 'A') ||
+                      setweight(to_tsvector('english', coalesce(l.b, '')), 'B') ||
+                      setweight(to_tsvector('english', coalesce(l.c, '')), 'C')
+                    FROM build_lex l WHERE l.doc_id = t.doc_id""")
+
+
 def write_version(conn, table: str, docs: list[Doc], matrix: np.ndarray, model: str, schema_hash: str,
                   build_cfg: dict, dim: int) -> None:
-    from pgvector.psycopg import register_vector
-    from psycopg.types.json import Jsonb
-    register_vector(conn)
     with conn.transaction(), conn.cursor() as cur:
         cur.execute(f"SET LOCAL maintenance_work_mem = '{build_cfg['maintenance_work_mem']}'")
         cur.execute(version_ddl(table, dim))
-        cols = ("doc_id, product_id, source, saleor_product_id, saleor_slug, name, colour_name, attrs, price_inr, "
-                "price_max_inr, variant_prices, rating, review_count, sizes, sizes_in_stock, in_stock, variant_ids, "
-                "image_path, colour_count, codes, embed_text, lex_tsv, embedding, content_hash, embed_model, "
-                "schema_hash, created_at, saleor_updated_at")
-        with cur.copy(f"COPY search.{table} ({cols}) FROM STDIN") as cp:
-            for d, vec in zip(docs, matrix):
-                e = d.entry
-                f = e.fields
-                cp.write_row((
-                    e.doc_id, e.product_id, "catalog", d.saleor_product_id, d.saleor_slug, d.name, e.colour_name,
-                    Jsonb(d.attrs), min(d.variant_prices.values()), max(d.variant_prices.values()),
-                    Jsonb(d.variant_prices), f.get("rating") or None, f.get("review_count") or None, e.sizes,
-                    d.sizes_in_stock, bool(d.sizes_in_stock), Jsonb(d.variant_ids), d.image_path, e.colour_count,
-                    e.codes, d.text, "", "[" + ",".join(f"{x:.8g}" for x in vec) + "]", d.hash, model,
-                    schema_hash, f.get("created_at") or None, d.saleor_updated_at or None))
-        cur.execute("CREATE TEMP TABLE build_lex (doc_id text PRIMARY KEY, a text, b text, c text) ON COMMIT DROP")
-        with cur.copy("COPY build_lex (doc_id, a, b, c) FROM STDIN") as cp:
-            for d in docs:
-                cp.write_row((d.entry.doc_id, d.lex.get("A", ""), d.lex.get("B", ""), d.lex.get("C", "")))
-        cur.execute(f"""UPDATE search.{table} t SET lex_tsv =
-                          setweight(to_tsvector('english', coalesce(l.a, '')), 'A') ||
-                          setweight(to_tsvector('english', coalesce(l.b, '')), 'B') ||
-                          setweight(to_tsvector('english', coalesce(l.c, '')), 'C')
-                        FROM build_lex l WHERE l.doc_id = t.doc_id""")
+        # inline, not TOAST: exact scans read every embedding (measured 19 → 5 ms over 5,900 rows)
+        cur.execute(f"ALTER TABLE search.{table} ALTER COLUMN embedding SET STORAGE PLAIN")
+        insert_rows(cur, table, docs, matrix, model, schema_hash)
         for stmt in version_indexes(table, build_cfg["hnsw"]):
             cur.execute(stmt)
         cur.execute(f"ANALYZE search.{table}")
 
 
-# ------------------------------------------------------------------ the step
+# ------------------------------------------------------------------ what the shop holds now
 
 
-def run(config: dict, conn, report, *, dry_run: bool = False) -> None:
+@dataclass
+class State:
+    """Everything ``build``, ``shop-sync`` and ``verify`` compare against."""
+    docs: list[Doc]
+    catalog: list[Entry]                     # catalogue entries, untrimmed
+    shop: ShopState
+    variants: dict[str, SaleorVariant]
+    products: list[dict]
+    stock: dict[str, float]
+    schema: dict
+    schema_sha: str
+    catalog_sha: str
+    id_map_sha: str
+    stock_read_s: float
+
+
+def gather(config: dict, conn, report, *, model: str) -> State | None:
+    """Check inputs, read Saleor (public API) and Odoo stock (read-only), and assemble the documents
+    the index should hold now (D-6). Returns None, with the reason in the report, when it must stop."""
     import os
 
-    from src.search_index.model_test import _be_gentle
     from src.search_index.saleor_public import SaleorPublic
 
-    _be_gentle()
-    model = config["model"]
-    if not model:
-        raise SystemExit("config.json `model` is empty: pick a model first (model-test)")
-    spec = config["models"][model]
     exp = config["expected"]
-    report.set("Model", f"{model} (`{spec['hf_id']}`, {spec['dim']} dims)")
-
-    # 1. inputs
     catalog_sha = sha256_file(config["catalog"])
     schema_sha = sha256_file(config["attribute_schema"])
     id_map_sha = sha256_file(config["id_map"])
@@ -263,19 +300,23 @@ def run(config: dict, conn, report, *, dry_run: bool = False) -> None:
     report.set("id_map.csv SHA-256", f"`{id_map_sha}`")
     ok = report.check("catalog.csv SHA-256", catalog_sha == exp["catalog_sha256"], catalog_sha[:16])
     ok &= report.check("attribute_schema.json SHA-256", schema_sha == exp["schema_sha256"], schema_sha[:16])
+    id_rows = read_csv(config["id_map"]).to_dict("records")
+    ok &= report.check("id_map.csv", len(id_rows) == exp["skus"] == len({r["sku"] for r in id_rows}),
+                       f"{len(id_rows)} rows, {len({r['sku'] for r in id_rows})} distinct SKUs")
     with conn.cursor() as cur:
         cur.execute("SELECT count(*), count(DISTINCT sku) FROM search.id_map WHERE source = 'catalog'")
         n_map, n_distinct = cur.fetchone()
     ok &= report.check("search.id_map loaded", n_map == exp["skus"] == n_distinct, f"{n_map} catalogue SKUs")
     if not ok:
-        return
+        return None
     rows = read_csv(config["catalog"]).to_dict("records")
-    entries = build_entries(rows)
-    sku_size = {r["sku"]: r["size"].strip().lower() for r in rows}
-    sku_doc = {s: e.doc_id for e in entries for s in e.codes}
+    catalog = build_entries(rows)
+    cat_sku_size = {r["sku"]: r["size"].strip().lower() for r in rows}
     schema = json.loads(Path(config["attribute_schema"]).read_text(encoding="utf-8"))
+    et = config["entry_text"]
+    attr_columns = [c for c in et["filter_columns"] if c not in ("product_type", "category", "color")]
 
-    # 2. Saleor
+    # Saleor women channel, in full
     t0 = time.monotonic()
     saleor = SaleorPublic(os.environ["SALEOR_GRAPHQL_URL"])
     products = list(saleor.products(config["saleor"]["channel"], config["saleor"]["page_size"]))
@@ -283,22 +324,31 @@ def run(config: dict, conn, report, *, dry_run: bool = False) -> None:
     report.count("Saleor women products read", len(products))
     report.count("Saleor women SKUs read", len(variants))
     logger.info("Saleor: %d products, %d SKUs in %.0fs", len(products), len(variants), time.monotonic() - t0)
-    shop_only = sorted({v.product_id for s, v in variants.items() if s not in sku_doc})
-    missing_in_saleor = sorted(s for s in sku_doc if s not in variants)
-    report.count("Saleor products not in the catalogue (left to shop-sync)", len(shop_only))
-    if shop_only:
-        names = {p["id"]: p["name"] for p in products}
-        report.section("Saleor products not in the catalogue", [f"- {names[p]} (`{p}`)" for p in shop_only[:50]])
-    report.check("catalogue SKUs found in Saleor", not missing_in_saleor,
-                 f"{len(sku_doc) - len(missing_in_saleor)}/{len(sku_doc)}"
-                 + (f"; missing e.g. {missing_in_saleor[:5]}" if missing_in_saleor else ""))
+
+    shop = shop_state(catalog, cat_sku_size, products, attr_columns)
+    report.count("catalogue SKUs no longer in the shop (archived in Odoo)", len(shop.removed_skus))
+    report.count("catalogue entries dropped (no SKU left in the shop)", len(shop.archived))
+    report.count("shop SKUs not in the catalogue (added in Odoo)", len(shop.added_skus))
+    share = len(shop.removed_skus) / max(1, len(cat_sku_size))
+    limit = config["shop_sync"]["max_removed_share"]
+    if share > limit:
+        report.problem(f"{len(shop.removed_skus)} catalogue SKUs ({share:.1%}) are missing from the Saleor listing, "
+                       f"more than shop_sync.max_removed_share ({limit:.0%}). Stopped without writing: check the "
+                       "Saleor read before trusting it.")
+        return None
+    if shop.archived:
+        report.section("Catalogue entries no longer in the shop (dropped)",
+                       [f"- `{e.doc_id}`: {e.fields['title']} / {e.colour_name}" for e in shop.archived[:100]])
+    if shop.skipped:
+        report.warn(f"{len(shop.skipped)} shop SKUs have no W Colour or W Size and are not indexed, "
+                    f"e.g. {shop.skipped[:5]}")
     with conn.cursor() as cur:
         cur.execute("SELECT sku, saleor_product_id, saleor_variant_id FROM search.id_map WHERE source = 'catalog'")
-        id_rows = cur.fetchall()
-    id_diff = [s for s, p, v in id_rows if s in variants and (variants[s].product_id, variants[s].variant_id) != (p, v)]
+        id_diff = [s for s, p, v in cur.fetchall()
+                   if s in variants and (variants[s].product_id, variants[s].variant_id) != (p, v)]
     report.count("SKUs whose Saleor ids differ from id_map (Saleor used)", len(id_diff))
 
-    # 3. Odoo stock
+    # Odoo free stock, read-only
     t0 = time.monotonic()
     oconn = odoo_ro.connect(os.environ["ODOO_RO_DSN"])
     try:
@@ -307,23 +357,63 @@ def run(config: dict, conn, report, *, dry_run: bool = False) -> None:
         oconn.close()
     stock_read_s = time.monotonic() - t0
     report.count("Odoo women SKUs with stock rows", len(stock))
-    report.count("catalogue SKUs missing in Odoo (stock 0)", sum(1 for s in sku_doc if s not in stock))
-    report.count("Odoo SKUs not in the catalogue", sum(1 for s in stock if s not in sku_doc))
+    report.count("indexed SKUs missing in Odoo (stock 0)", sum(1 for s in shop.sku_size if s not in stock))
+    report.count("Odoo SKUs not in the shop listing", sum(1 for s in stock if s not in shop.sku_size))
 
-    # 4. entries, hashes, cache
-    docs = assemble(entries, sku_size, variants, media, stock, config, model)
-    renamed = [d for d in docs if d.name != d.entry.fields["title"]]
+    docs = assemble(shop.entries, shop.sku_size, variants, media, stock, config, model)
+    added = set(shop.added_skus)
+    for d in docs:
+        d.shop_skus = [s for s in d.entry.codes if s in added]
+    unpriced = [d for d in docs if not d.variant_prices]
+    if unpriced:
+        report.warn(f"{len(unpriced)} entries have no Saleor price and are not indexed: "
+                    + ", ".join(f"`{d.entry.doc_id}`" for d in unpriced[:10]))
+        docs = [d for d in docs if d.variant_prices]
     report.count("entries", len(docs))
+    shop_docs = [d for d in docs if d.entry.source == "shop"]
+    report.count("entries from the shop only (source 'shop')", len(shop_docs))
+    if shop_docs:
+        report.section("Entries added in Odoo after the load (source 'shop', product type empty when new)",
+                       [f"- `{d.entry.doc_id}`: {d.name} / {d.entry.colour_name}, sizes {', '.join(d.entry.sizes)}"
+                        for d in shop_docs[:100]])
+    unknown = unknown_values(shop.entries, schema_values(schema), et["filter_columns"])
+    report.count("filter values of shop entries not in attribute_schema.json", len(unknown))
+    if unknown:
+        report.section("Shop entries: filter values not in attribute_schema.json (filters can't reach them)",
+                       [f"- `{d}` {c} = \"{v}\"" for d, c, v in unknown[:100]])
+    renamed = [d for d in docs if d.entry.source == "catalog" and d.name != d.entry.fields["title"]]
     report.count("entries whose Saleor name differs from the catalogue title", len(renamed))
     if renamed:
         report.section("Renamed in Saleor (first 20)", [f"- `{d.entry.doc_id}`: \"{d.entry.fields['title']}\" → "
                                                          f"\"{d.name}\"" for d in renamed[:20]])
+    return State(docs, catalog, shop, variants, products, stock, schema, schema_sha, catalog_sha, id_map_sha,
+                 stock_read_s)
+
+
+# ------------------------------------------------------------------ the step
+
+
+def run(config: dict, conn, report, *, dry_run: bool = False) -> None:
+    from src.search_index.index_checks import check_index
+    from src.search_index.model_test import _be_gentle
+
+    _be_gentle()
+    model = config["model"]
+    if not model:
+        raise SystemExit("config.json `model` is empty: pick a model first (model-test)")
+    spec = config["models"][model]
+    report.set("Model", f"{model} (`{spec['hf_id']}`, {spec['dim']} dims)")
+    state = gather(config, conn, report, model=model)
+    if state is None:
+        return
+    docs = state.docs
+
     hashes = [d.hash for d in docs]
     cached = emb.cached(conn, model, list(dict.fromkeys(hashes)))
     to_embed = len({h for h in hashes if h not in cached})
     report.count("entries to embed (not in cache)", to_embed)
-    mens = [d for d in docs if is_mens(d.name, d.entry.fields.get("product_type", ""))]
-    mens_products = sorted({(d.entry.product_id, d.name) for d in mens})
+    mens_products = sorted({(d.entry.product_id, d.name) for d in docs
+                            if is_mens(d.name, d.entry.fields.get("product_type", ""))})
     report.count("men's products (indexed, listed below)", len(mens_products))
     report.section("Men's products in the women channel (fix in Odoo later)",
                    [f"- {n} (`{p}`)" for p, n in mens_products])
@@ -332,35 +422,35 @@ def run(config: dict, conn, report, *, dry_run: bool = False) -> None:
                                    f"{to_embed} entries and write a new version table."])
         return
 
-    # 5. write
     version = next_version(conn)
     table = f"colourway_doc_v{version}"
     report.set("Version", f"{version} (`search.{table}`)")
-    started = datetime.now(timezone.utc)
     with conn.cursor() as cur:
         cur.execute("""INSERT INTO search.index_version (version, model, dim, template_version, schema_hash,
                          catalog_sha256, id_map_sha256, started_at, status)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'building')""",
-                    (version, model, spec["dim"], config["entry_text"]["template_version"], schema_sha, catalog_sha,
-                     id_map_sha, started))
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, now(), 'building')""",
+                    (version, model, spec["dim"], config["entry_text"]["template_version"], state.schema_sha,
+                     state.catalog_sha, state.id_map_sha))
     try:
         t0 = time.monotonic()
-        write_stock(conn, stock, sku_doc, sku_size)
-        stock_write_s = time.monotonic() - t0
+        sku_doc = {s: d.entry.doc_id for d in docs for s in d.entry.codes}
+        write_stock(conn, state.stock, sku_doc, state.shop.sku_size)
+        report.count("shop SKUs written to search.id_map (source 'shop')", write_shop_id_map(conn, docs, state.variants))
+        stock_s = state.stock_read_s + time.monotonic() - t0
         rt = config["runtime"]
         emb.wait_for_memory(min_free_gb=rt["min_free_gb"], wait_s=rt["low_memory_wait_s"],
                             retries=rt["low_memory_retries"])
         embedder = emb.Embedder(model, spec, threads=rt["threads"])
         guard = {k: rt[k] for k in ("min_free_gb", "low_memory_wait_s", "low_memory_retries")}
-        matrix, new, secs = emb.embed_with_cache(conn, embedder, hashes, [d.text for d in docs], [d.name for d in docs],
-                                                 chunk=rt["chunk"], batch_size=rt["batch_size"], guard=guard)
+        matrix, new, _ = emb.embed_with_cache(conn, embedder, hashes, [d.text for d in docs], [d.name for d in docs],
+                                              chunk=rt["chunk"], batch_size=rt["batch_size"], guard=guard)
         report.count("entries embedded now", new)
         t0 = time.monotonic()
-        write_version(conn, table, docs, matrix, model, schema_sha, config["build"], spec["dim"])
+        write_version(conn, table, docs, matrix, model, state.schema_sha, config["build"], spec["dim"])
         report.count("version table write + indexes (s)", round(time.monotonic() - t0, 1))
-        report.count("Odoo stock read + write (s)", round(stock_read_s + stock_write_s, 1))
-        passed = verify(config, conn, report, table, docs, entries, variants, stock, schema, embedder, matrix,
-                        stock_seconds=stock_read_s + stock_write_s)
+        report.count("Odoo stock read + write (s)", round(stock_s, 1))
+        passed = check_index(config, conn, report, f"search.{table}", state, embedder, strict=True,
+                             stock_seconds=stock_s)
         status = "built" if passed and report.ok else "failed checks"
         with conn.cursor() as cur:
             cur.execute("UPDATE search.index_version SET docs = %s, re_embedded = %s, finished_at = now(), status = %s "
@@ -373,128 +463,3 @@ def run(config: dict, conn, report, *, dry_run: bool = False) -> None:
             cur.execute("UPDATE search.index_version SET finished_at = now(), status = 'failed' WHERE version = %s",
                         (version,))
         raise
-
-
-# ------------------------------------------------------------------ §9 checks and the P-6 gate
-
-
-def verify(config: dict, conn, report, table: str, docs: list[Doc], entries: list[Entry],
-           variants: dict[str, SaleorVariant], stock: dict[str, float], schema: dict, embedder, matrix: np.ndarray,
-           *, stock_seconds: float) -> bool:
-    from src.search_index.model_test import EVAL_DIR, _passes, cap_per_product, collapse, lexical_lists, rrf, score
-
-    exp, rv, bc = config["expected"], config["retrieval"], config["build"]
-    ok = True
-    with conn.cursor() as cur:
-        cur.execute(f"SELECT count(*), count(DISTINCT doc_id) FROM search.{table}")
-        n, nd = cur.fetchone()
-        ok &= report.check("9 entries", n == nd == exp["colourways"], f"{n} entries (expected {exp['colourways']})")
-        cur.execute(f"SELECT c, count(*) FROM search.{table}, unnest(codes) c GROUP BY c HAVING count(*) > 1")
-        dup = cur.fetchall()
-        cur.execute(f"SELECT count(DISTINCT c) FROM search.{table}, unnest(codes) c")
-        n_codes = cur.fetchone()[0]
-        ok &= report.check("9 every SKU in exactly one entry", not dup and n_codes == exp["skus"],
-                           f"{n_codes} SKUs, {len(dup)} in more than one entry")
-        cur.execute(f"""SELECT count(*) FILTER (WHERE vector_dims(embedding) <> %s),
-                               count(*) FILTER (WHERE lex_tsv = ''::tsvector),
-                               count(*) FILTER (WHERE saleor_product_id = '' OR saleor_slug = ''),
-                               count(*) FILTER (WHERE price_inr IS NULL OR price_inr <= 0),
-                               count(*) FILTER (WHERE image_path IS NULL)
-                        FROM search.{table}""", (config["models"][config["model"]]["dim"],))
-        bad_dim, empty_lex, no_ids, no_price, no_image = cur.fetchone()
-    ok &= report.check("9 completeness", not (bad_dim or empty_lex or no_ids or no_price),
-                       f"wrong dim {bad_dim}, empty keyword text {empty_lex}, no Saleor ids {no_ids}, "
-                       f"no price {no_price}")
-    report.count("entries without an image (listed)", no_image)
-    if no_image:
-        report.section("Entries without an image", [f"- `{d.entry.doc_id}`" for d in docs if not d.image_path][:50])
-    report.count("entries with a colour-matched image", sum(1 for d in docs if d.image_colour_matched))
-
-    values = schema_values(schema)
-    bad_vals = [(d.entry.doc_id, c, v) for d in docs for c, v in d.attrs.items() if c in values and v not in values[c]]
-    bad_vals += [(d.entry.doc_id, "size", s) for d in docs for s in d.entry.sizes if s not in values.get("size", {s})]
-    ok &= report.check("9 filter values in attribute_schema.json", not bad_vals,
-                       f"{len(bad_vals)} unknown" + (f", e.g. {bad_vals[:3]}" if bad_vals else ""))
-
-    bad_price = [d.entry.doc_id for d in docs
-                 if min(d.variant_prices.values()) != min(variants[s].price for s in d.entry.codes if s in variants)]
-    ok &= report.check("9 prices = lowest Saleor women price", not bad_price, f"{len(bad_price)} differ")
-    cat_diff = sum(1 for d in docs if abs(min(d.variant_prices.values()) - d.entry.min_price) > 0.005)
-    report.count("entries whose Saleor from-price differs from the catalogue", cat_diff)
-
-    with conn.cursor() as cur:
-        cur.execute(f"""WITH s AS (SELECT doc_id, array_agg(size ORDER BY size) FILTER (WHERE quantity_free > 0) AS sz
-                                   FROM search.variant_stock GROUP BY doc_id)
-                        SELECT count(*) FILTER (WHERE s.doc_id IS NULL),
-                               count(*) FILTER (WHERE coalesce(s.sz, '{{}}') <>
-                                   (SELECT coalesce(array_agg(x ORDER BY x), '{{}}') FROM unnest(t.sizes_in_stock) x)
-                                   OR t.in_stock <> (cardinality(t.sizes_in_stock) > 0))
-                        FROM search.{table} t LEFT JOIN s ON s.doc_id = t.doc_id""")
-        no_stock_rows, disagree = cur.fetchone()
-        cur.execute(f"SELECT count(*) FROM search.{table}, unnest(codes) c "
-                    "WHERE c NOT IN (SELECT sku FROM search.variant_stock)")
-        uncovered = cur.fetchone()[0]
-        cur.execute(f"SELECT count(*) FILTER (WHERE in_stock) FROM search.{table}")
-        n_in = cur.fetchone()[0]
-    ok &= report.check("9 stock", not (no_stock_rows or disagree or uncovered),
-                       f"SKUs without a stock row {uncovered}, entries disagreeing {disagree}; "
-                       f"{n_in} entries in stock; read + write {stock_seconds:.1f} s")
-    if stock_seconds >= 10:
-        report.warn(f"Odoo stock read + write took {stock_seconds:.1f} s (target < 10 s for `stock`)")
-
-    sc = bc["spot_check"]
-    spot = [d for d in docs if d.entry.handle == sc["handle"]]
-    spot_ok = (sorted(d.entry.colour_name.lower() for d in spot) == sorted(sc["colours"])
-               and all(d.entry.sizes == sc["sizes"] for d in spot)
-               and all(min(d.variant_prices.values()) == sc["price_inr"] for d in spot))
-    ok &= report.check("9 spot check", spot_ok, f"`{sc['handle']}`: " + "; ".join(
-        f"{d.entry.colour_name} {d.entry.sizes} ₹{min(d.variant_prices.values()):,.0f}" for d in spot))
-
-    # query smoke + P-6 gate: the same retrieval as the model test, on the new table
-    doc_product = {d.entry.doc_id: d.entry.product_id for d in docs}
-    doc_ids = [d.entry.doc_id for d in docs]
-    per_list, k_rrf, max_cw = rv["per_list"], rv["rrf_k"], rv["max_colourways_per_product"]
-
-    def hybrid(text: str, allowed: set[str] | None) -> list[str]:
-        sims = matrix @ embedder.embed_query(text)
-        dense = [doc_ids[i] for i in np.argsort(-sims) if allowed is None or doc_ids[i] in allowed]
-        dense = cap_per_product(dense, doc_product, max_cw)[:per_list]
-        fts, trgm = lexical_lists(conn, text, sorted(allowed) if allowed is not None else None, per_list, table=table)
-        lists = [dense] + [cap_per_product(lst, doc_product, max_cw)[:per_list] for lst in (fts, trgm) if lst]
-        return [d for d, _ in rrf(lists, k_rrf)]
-
-    sq = bc["smoke_query"]
-    by_doc = {d.entry.doc_id: d for d in docs}
-    top = hybrid(sq["text"], None)[:1]
-    top_d = by_doc[top[0]] if top else None
-    ok &= report.check("9 query smoke (text)", bool(top_d and top_d.entry.handle == sq["handle"]
-                                                     and top_d.entry.colour_name.lower() == sq["colour"]),
-                       f"\"{sq['text']}\" → {top_d.name} / {top_d.entry.colour_name}" if top_d else "no result")
-    spot_sku = spot[0].entry.codes[0] if spot else ""
-    with conn.cursor() as cur:
-        cur.execute(f"SELECT product_id FROM search.{table} WHERE %s = ANY(codes)", (spot_sku,))
-        hit = cur.fetchall()
-    ok &= report.check("9 query smoke (SKU)", len(hit) == 1 and spot and hit[0][0] == spot[0].entry.product_id,
-                       f"{spot_sku} → {len(hit)} entry")
-
-    qspec = json.loads((EVAL_DIR / "queries.json").read_text(encoding="utf-8"))
-    relevant = json.loads((EVAL_DIR / "relevant.json").read_text(encoding="utf-8"))["relevant"]
-    priced = {e.doc_id: e for e in entries}
-    for d in docs:                                   # filters use the Saleor prices of the index
-        priced[d.entry.doc_id].prices = dict(d.variant_prices)
-    recalls, ndcgs = [], []
-    for q in qspec["queries"]:
-        if not q.get("rule_2"):
-            continue
-        f = q.get("filters") or {}
-        allowed = {e.doc_id for e in entries if _passes(f, e)} if f else None
-        ranked = collapse(hybrid(q["text"], allowed), doc_product)
-        s = score(ranked, relevant[q["id"]])
-        recalls.append(s["recall50"])
-        ndcgs.append(s["ndcg10"])
-    gate = bc["gate"]
-    r50, nd10 = sum(recalls) / len(recalls), sum(ndcgs) / len(ndcgs)
-    report.count("test queries: hybrid NDCG@10 on the new version", round(nd10, 3))
-    ok &= report.check("P-6 gate (Recall@50 within tolerance)", r50 >= gate["recall50_baseline"] - gate["tolerance"],
-                       f"{r50:.3f} vs model test {gate['recall50_baseline']:.3f} (± {gate['tolerance']})")
-    return ok

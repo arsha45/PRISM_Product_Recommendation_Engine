@@ -34,8 +34,8 @@ def target_problem(row: dict | None, table_exists: bool, docs_in_table: int | No
         return f"table search.colourway_doc_v{row['version']} is missing"
     if row["model"] != config["model"]:
         return f"built with {row['model']}, but config.json `model` is {config['model']}"
-    if docs_in_table != config["expected"]["colourways"]:
-        return f"{docs_in_table} entries, expected {config['expected']['colourways']}"
+    if not docs_in_table or docs_in_table != row["docs"]:
+        return f"{docs_in_table} entries in the table, but the build recorded {row['docs']}"
     return None
 
 

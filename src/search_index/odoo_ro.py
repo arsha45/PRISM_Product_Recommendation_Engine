@@ -71,3 +71,23 @@ def free_stock(conn, categ_id: int, warehouse: str) -> dict[str, float]:
     with conn.cursor() as cur:
         cur.execute(STOCK_SQL, {"warehouse": warehouse, "women_path": women_path(cur, categ_id)})
         return {sku: float(qty) for sku, qty in cur.fetchall()}
+
+
+PRICE_SQL = """
+SELECT p.default_code AS sku, t.list_price + COALESCE(SUM(v.price_extra), 0) AS price
+FROM product_product p
+JOIN product_template t ON t.id = p.product_tmpl_id
+JOIN product_category c ON c.id = t.categ_id
+LEFT JOIN product_variant_combination pvc ON pvc.product_product_id = p.id
+LEFT JOIN product_template_attribute_value v ON v.id = pvc.product_template_attribute_value_id
+WHERE c.parent_path LIKE %(women_path)s
+  AND p.active AND COALESCE(p.default_code, '') <> ''
+GROUP BY p.default_code, t.list_price
+"""
+
+
+def variant_prices(conn, categ_id: int) -> dict[str, float]:
+    """SKU -> Odoo sales price (``list_price`` + the variant's attribute ``price_extra``), P-8."""
+    with conn.cursor() as cur:
+        cur.execute(PRICE_SQL, {"women_path": women_path(cur, categ_id)})
+        return {sku: float(price) for sku, price in cur.fetchall()}

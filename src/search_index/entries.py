@@ -26,6 +26,7 @@ class Entry:
     sizes: list[str] = field(default_factory=list)            # lower case, catalogue order
     prices: dict[str, float] = field(default_factory=dict)    # size -> catalogue price_inr
     colour_count: int = 0
+    source: str = "catalog"                                    # 'catalog' or 'shop' (added in Odoo later)
 
     @property
     def min_price(self) -> float:

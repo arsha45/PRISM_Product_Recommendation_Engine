@@ -69,3 +69,16 @@ def existing_tables(conn) -> list[str]:
         cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = 'search' "
                     "ORDER BY table_name")
         return [r[0] for r in cur.fetchall()]
+
+
+def live_version(conn) -> tuple[int, str, str] | None:
+    """(version, model, table) of the live index version, or None when nothing is live."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT version, model FROM search.index_version WHERE live")
+        rows = cur.fetchall()
+    if len(rows) != 1:
+        if len(rows) > 1:
+            raise RuntimeError(f"{len(rows)} versions marked live in search.index_version")
+        return None
+    version, model = rows[0]
+    return version, model, f"colourway_doc_v{version}"

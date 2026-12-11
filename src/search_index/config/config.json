@@ -43,9 +43,11 @@
   "runtime": {"threads": 3, "batch_size": 8, "chunk": 128, "min_free_gb": 2.5, "low_memory_wait_s": 60,
               "low_memory_retries": 10},
 
-  "retrieval": {"rrf_k": 60, "per_list": 100, "exact_scan_below": 2000, "max_colourways_per_product": 2},
+  "retrieval": {"rrf_k": 60, "per_list": 100, "exact_scan_below": 2000, "max_colourways_per_product": 2,
+                "hnsw_ef_search": 40},
 
-  "schedule": {"stock_every_minutes": 2, "shop_sync": "nightly", "shop_sync_at": "02:00"},
+  "schedule": {"stock_every_minutes": 30, "shop_sync": "nightly", "shop_sync_at": "02:00"},
+  "shop_sync": {"max_removed_share": 0.05},
 
   "build": {
     "hnsw": {"m": 16, "ef_construction": 64}, "maintenance_work_mem": "256MB",

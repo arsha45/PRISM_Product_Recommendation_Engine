@@ -48,9 +48,12 @@ class SaleorPublic:
       products(channel: $c, first: $n, after: $after) {
         pageInfo { hasNextPage endCursor }
         edges { node {
-          id name slug updatedAt externalReference
+          id name slug created updatedAt externalReference description
+          productType { name } category { name }
+          attributes { attribute { slug } values { name } }
           media { id sortOrder }
-          variants { id sku media { id } pricing { price { gross { amount currency } } } }
+          variants { id sku media { id } attributes { attribute { slug } values { name } }
+                     pricing { price { gross { amount currency } } } }
         } }
       }
     }"""

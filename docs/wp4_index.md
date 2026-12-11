@@ -2,8 +2,8 @@
 
 | Item | Value |
 |---|---|
-| Version | 0.1, draft for review (decisions 2026-12-10) |
-| Status | In progress on branch `feature/wp4-index`: `checks`, `init-db`, `load-id-map` done (2026-12-10); test queries approved; `model-test` done and **EmbeddingGemma 2** chosen (2026-12-11, §7.3); `build` done: version 2 built, all §9 checks pass, 0 re-embedded, **not live** (2026-12-11, `reports/wp4_build_20261211_132425.md`; version 1 failed only the old smoke query and is kept). `swap --version 2` done: **version 2 is live** (2026-12-11, user's OK; stock refreshed first, 0 changes; `reports/wp4_swap_20261211_133211.md`). Next: `stock`, `shop-sync`, `query`, `verify`, `watch`. |
+| Version | 0.2, as built (decisions 2026-12-10 and 2026-12-11) |
+| Status | **Built and running on .26** (branch `feature/wp4-index`, 2026-12-11). Every step is written and has run against real data: `checks`, `init-db`, `load-id-map`, `resolve-queries`, `model-test` (**EmbeddingGemma 2** chosen, §7.3), `build` (version 2: all §9 checks pass, 0 re-embedded), `swap` (**version 2 is live**, user's OK), `stock`, `shop-sync` (write path tested, §6.3), `query`, `verify` (all checks pass, §9.1) and `watch` (§6.4). Version 1 failed only the old smoke query; its table was dropped on 2026-12-11 with the user's OK (row kept in `search.index_version`, status `dropped`). Open: scheduling at the move to .173 (§11). |
 | Date | 2026-12-10 |
 | Work package | WP4 Index (`prd_architecture.md` §7, §14; requirements in `docs/prd_requirements.md` v2) |
 | Runs on | **Development: 172.27.133.26** (this machine), PostgreSQL 18 on `127.0.0.1:5432`. **Later: 172.27.133.173** (§11). Both read Saleor and Odoo on **.76**. |
@@ -31,7 +31,7 @@ flowchart LR
   SAL["Saleor women channel<br/>(public API, .76)"] -->|"listed products, names,<br/>prices, images, new products"| DOCS
   DOCS --> EMB["Embed<br/>(model chosen by the test)"]
   EMB --> DB[("PRISM_Product_Search<br/>PostgreSQL 18 + pgvector<br/>on .26")]
-  ODOO["Odoo stock<br/>(read-only SQL, .76)"] -->|"every 2 min<br/>(by hand / watch)"| DB
+  ODOO["Odoo stock<br/>(read-only SQL, .76)"] -->|"every 30 min<br/>(by hand / watch)"| DB
   SAL -->|"nightly shop sync<br/>(configurable)"| DB
   DB --> Q["query command<br/>(try a search)"]
   DB --> NEXT["WP5 search API"]
@@ -73,9 +73,13 @@ All answered by the user in this session. They update the architecture doc (v2.2
 | D-11 | ID list | **`id_map.csv` copied from .76** by the user. Products added in Odoo later get their Saleor ids from the shop sync. |
 | D-12 | After the move to .173 | .173 still reads Saleor and Odoo on **.76** (§11). |
 | D-13 | Test queries | **I draft 30–50 queries** with the correct products for each, picked from the catalogue by attribute. **The user reviews them** before the test runs. They seed WP8's golden set. |
-| D-14 | Shop sync frequency | **Nightly for now, configurable.** Stock refresh every 2 minutes, also configurable. |
+| D-14 | Shop sync frequency | **Nightly for now, configurable.** Stock refresh every 2 minutes, also configurable. *Changed 2026-12-11: stock every **30 minutes**, set by `SEARCH_STOCK_EVERY_MINUTES` in `.env`.* |
 | D-15 | How jobs run | **By hand for now.** A foreground `watch` command runs them on the configured schedule until stopped. Scheduling (cron or systemd) is decided at the move to .173. |
 | D-16 | WP4 scope | **Index + a `query` command** to try searches. The search API stays in WP5. |
+| D-17 | Entry count when products are archived or added in Odoo (2026-12-11) | **Follow the shop.** Every SKU still in the Saleor `women` listing is in exactly one entry. Archived products are listed in reports, not failures. `build` also includes products added in Odoo, so a rebuild never drops them. `swap` compares the table with the entry count recorded at build time. |
+| D-18 | Product type of a product added in Odoo (2026-12-11) | **Empty, listed in the report.** Saleor only has the coarse type (`Women's Apparel` …). The product is found by meaning, keywords and category filters, not by a product-type filter. |
+| D-19 | What `watch` writes (2026-12-11) | One log line per run. A `stock` report file only when stock changed or the run failed; every `shop-sync` run writes its report. |
+| D-20 | How `query` is used (2026-12-11) | **Several queries per call** after one model load; `query` with no text opens a prompt. |
 
 ### 2.1 Proposals in this draft (review)
 
@@ -111,23 +115,26 @@ PRISM_Product_Recommendation/
 ├── logs/search_index/
 │   └── search_index_YYYYMMDD_HHMMSS.log
 ├── reports/
-│   └── wp4_<step>_YYYYMMDD_HHMMSS.md     # one per run; committed
+│   └── wp4_<step>_YYYYMMDD_HHMMSS.md     # one per run; local only (reports/ is gitignored since 2026-12-11)
 ├── src/search_index/
 │   ├── config/config.json                # §3.4
-│   ├── env.py                            # .env loading (pattern of src/loader/env.py)
 │   ├── checks.py                         # `checks` (§10)
-│   ├── db.py                             # DDL (§4.2), writes, view swap
+│   ├── db.py                             # DDL (§4.2), connection, live version lookup
 │   ├── id_map_load.py                    # id_map.csv → search.id_map
 │   ├── entries.py                        # PURE: catalog rows (+ shop data) → one entry per product + colour (§5)
 │   ├── text.py                           # PURE: embedded text, keyword parts A/B/C, content hash (§5.2)
 │   ├── saleor_public.py                  # public GraphQL reads of the women channel, no token (§6.3)
 │   ├── odoo_ro.py                        # read-only SQL: stock (§6.2), prices (P-8)
 │   ├── embedder.py                       # model wrapper: load, prefixes, batch embed, normalise (§7)
-│   ├── build.py                          # `build`: full build into a new version (§6.1)
-│   ├── stock_refresh.py                  # `stock` (§6.2)
+│   ├── shop.py                           # PURE: catalogue + Saleor listing → the entries the index should hold (D-17, P-9)
+│   ├── build.py                          # `build`: `gather` (shared), full build into a new version (§6.1)
+│   ├── swap.py                           # `swap`: make a built version live (§6.1)
+│   ├── stock.py                          # `stock` (§6.2)
 │   ├── shop_sync.py                      # `shop-sync` (§6.3)
+│   ├── index_checks.py                   # the §9 checks, used by `build` (strict) and `verify` (drift = warnings)
+│   ├── verify.py                         # `verify` (§9)
 │   ├── watch.py                          # `watch`: runs stock + shop-sync on the configured schedule (D-15)
-│   ├── query.py                          # `query`: hybrid search + RRF + collapse to product (§8)
+│   ├── query.py                          # filters, one-statement hybrid SQL + RRF, collapse; `query` (§8)
 │   ├── eval_set.py                       # PURE: test-query rules → graded correct products; `resolve-queries` (§7.1)
 │   ├── model_test.py                     # `model-test` (§7)
 │   ├── report.py                         # reports/wp4_<step>_<timestamp>.md
@@ -208,19 +215,26 @@ pytest tests -q
                          "query_prefix": "Instruct: Given a shopper's request, retrieve matching women's fashion products\nQuery:",
                          "doc_prefix": ""}
   },
-  "model": "",
+  "model": "embeddinggemma-2",
 
-  "retrieval": {"rrf_k": 60, "per_list": 100, "exact_scan_below": 2000, "max_colourways_per_product": 2},
-
-  "schedule": {"stock_every_minutes": 2, "shop_sync": "nightly", "shop_sync_at": "02:00"}
+  "runtime": {"threads": 3, "batch_size": 8, "chunk": 128, "min_free_gb": 2.5, "low_memory_wait_s": 60,
+              "low_memory_retries": 10},
+  "retrieval": {"rrf_k": 60, "per_list": 100, "exact_scan_below": 2000, "max_colourways_per_product": 2,
+                "hnsw_ef_search": 40},
+  "schedule": {"stock_every_minutes": 30, "shop_sync": "nightly", "shop_sync_at": "02:00"},
+  "shop_sync": {"max_removed_share": 0.05},
+  "build": {"hnsw": {"m": 16, "ef_construction": 64}, "maintenance_work_mem": "256MB",
+            "gate": {"recall50_baseline": 0.8098, "tolerance": 0.02}, "spot_check": {"…": "§9"}, "smoke_query": {"…": "§9"}}
 }
 ```
 
-- `model` starts **empty**. `build` refuses to run until the model test has picked one and it is written here (or passed with `--model`).
+- `model` started **empty**; `build` refuses to run without one. Set to `embeddinggemma-2` on 2026-12-11 (§7.3).
+- `runtime` keeps model runs gentle on the 16 GB machine (§7.2): 3 threads, small batches, and a pause or a clean stop when free RAM falls below `min_free_gb`.
+- `shop_sync.max_removed_share`: `build` and `shop-sync` stop without writing when more than 5% of catalogue SKUs, or of live entries, would disappear. A sudden drop that large is far more likely a bad Saleor read than real archiving.
 - Prefixes are copied from each model's published `config_sentence_transformers.json` (read 2026-12-10), not guessed. EmbeddingGemma 2: `query` = `task: search result | query: `, `document` = `title: none | text: `; run in float32 or bfloat16, never float16. Qwen3's published default query instruction is a generic web-search one; the shopper-specific instruction above follows Qwen's advice to write one per task. bge-base publishes no prompts; its documented retrieval instruction is used. `embeddinggemma-2-title` is the same model with the product title in the document prefix (`title: {title} | text: …`), which Google's card also allows (decision 2026-12-10: test both).
-- `schedule.shop_sync` takes `"nightly"` (at `shop_sync_at`) or a number of minutes (D-14).
+- `schedule.shop_sync` takes `"nightly"` (at `shop_sync_at`), a number of minutes, or `"off"` (D-14). `schedule.stock_every_minutes` is the default; `SEARCH_STOCK_EVERY_MINUTES` in `.env` overrides it (D-14, changed 2026-12-11).
 
-**Secrets and hosts** go in `.env` (names in `.env.example`): `PRISM_SEARCH_DSN` (the `prism_search` login to the local `PRISM_Product_Search` database), `ODOO_RO_DSN` (prism-sync's read-only login to .76's Odoo database, copied by the user), `SALEOR_GRAPHQL_URL` (`http://172.27.133.76:8000/graphql/`, public, **no token**), `SALEOR_MEDIA_BASE_URL` (`http://172.27.133.76:8000` today), and optionally `HF_HOME` (model cache). The indexer uses no Saleor token. **Every Odoo connection is opened with `options='-c default_transaction_read_only=on'`**, so PostgreSQL rejects any write even though the login `odoo_rw` has INSERT/UPDATE rights (checked 2026-12-10). A unit test proves the option is always set.
+**Secrets and hosts** go in `.env` (names in `.env.example`): `PRISM_SEARCH_DSN` (the `prism_search` login to the local `PRISM_Product_Search` database), `ODOO_RO_DSN` (prism-sync's read-only login to .76's Odoo database, copied by the user), `SALEOR_GRAPHQL_URL` (`http://172.27.133.76:8000/graphql/`, public, **no token**), `SALEOR_MEDIA_BASE_URL` (`http://172.27.133.76:8000` today), `SEARCH_STOCK_EVERY_MINUTES` (30), and optionally `HF_HOME` (model cache). The indexer uses no Saleor token. **Every Odoo connection is opened with `options='-c default_transaction_read_only=on'`**, so PostgreSQL rejects any write even though the login `odoo_rw` has INSERT/UPDATE rights (checked 2026-12-10). A unit test proves the option is always set.
 
 ### 3.5 Model runtime
 
@@ -282,6 +296,7 @@ CREATE TABLE search.colourway_doc_v1 (
   content_hash text NOT NULL, embed_model text NOT NULL, schema_hash text NOT NULL,
   created_at timestamptz, saleor_updated_at timestamptz,
   updated_at timestamptz NOT NULL DEFAULT now());
+-- embedding is stored inline (ALTER COLUMN embedding SET STORAGE PLAIN), not in TOAST: added 2026-12-11, see §8
 -- indexes per version: hnsw (embedding vector_cosine_ops); gin (lex_tsv); gin (name gin_trgm_ops);
 -- gin (codes); gin (attrs jsonb_path_ops); gin (sizes_in_stock); btree (price_inr); btree (product_id)
 
@@ -355,7 +370,7 @@ Tags: beach; beach cover-up; beach vacation; boho; casual; cover-up; long sleeve
 
 A build is needed when the model, the embedded-text template, the attribute schema or the catalogue snapshot changes. A second build with the same inputs re-embeds **0** entries.
 
-### 6.2 Stock refresh (`stock`; every 2 min under `watch`)
+### 6.2 Stock refresh (`stock`; every 30 min under `watch`)
 
 Read-only SQL through `ODOO_RO_DSN` (P-7):
 
@@ -375,7 +390,8 @@ GROUP BY p.default_code;
 
 - The rows go into `search.variant_stock`, updating only the SKUs whose quantity changed. Then `sizes_in_stock` and `in_stock` are recomputed for the affected entries of the live version, in place, with no re-embedding.
 - SKUs in Odoo but not in the index (a product too new for the last shop sync) are counted in the report.
-- Target: **< 10 s** for the whole refresh.
+- Target: **< 10 s** for the whole refresh. *Measured 2026-12-11: 0.2–0.4 s (20,766 SKUs read; only entries with a changed SKU are recomputed).*
+- `stock --dry-run` reads and counts without writing. `swap` uses the same refresh but recomputes every entry of the version it is about to make live.
 
 ### 6.3 Shop sync (`shop-sync`; nightly under `watch`, configurable)
 
@@ -394,9 +410,15 @@ The report also lists, **without changing anything**:
 - **Odoo vs Saleor price mismatches** per SKU (P-8: `list_price` + `price_extra` of the variant's attribute values, read-only SQL). This is the visible symptom of OQ-10.
 - Attribute values of new products that are not in `attribute_schema.json` (P-9).
 
+**As built (2026-12-11).** `build`, `shop-sync` and `verify` share one function (`gather` in `build.py`, rules in `shop.py`). It reads the inputs, the whole Saleor `women` channel and Odoo stock, and works out the entries the index should hold:
+- A catalogue SKU missing from the listing leaves its entry. An entry with no SKU left is dropped and listed (D-17).
+- A shop SKU that is not in the catalogue joins its catalogue entry when the product and colour exist (a new size). Otherwise it starts a `source = 'shop'` entry. For a new colour of a catalogue product, the text fields are copied from that product; for a new product they come from Saleor (P-9), with an empty product type (D-18). Its SKUs go into `search.id_map` with `source = 'shop'`.
+- `shop-sync` compares that with the live table: entries to add, delete, re-embed (the embedded text changed, e.g. a rename), or update fields only (prices, sizes/SKUs, image, Saleor ids, slug, colour count, filter values). It embeds only texts missing from the cache, loading the model only then. In **one transaction** it deletes and re-inserts the changed entries, replaces `search.variant_stock` and the shop rows of `search.id_map`, recomputes stock, and updates the version's entry count.
+- *Run 2026-12-11:* the index matched the shop exactly (0 differences, 0 Odoo/Saleor price mismatches). To test the write path, four differences were planted in the local live table: one entry deleted, one price changed, one content hash changed, one fake entry added. `shop-sync --dry-run` found exactly those four, and `shop-sync` repaired them (3 written, 1 deleted, 0 embedded, 0.6 s); a second dry run showed 0 differences. A full run takes about 40 s, almost all of it reading Saleor.
+
 ### 6.4 `watch` (D-15)
 
-A foreground loop for development: `stock` every `schedule.stock_every_minutes`, `shop-sync` per `schedule.shop_sync`. It logs each run, survives a failed run (logs it and waits for the next one), and stops on Ctrl-C. Nothing is installed. Cron or systemd is decided at the move to .173.
+A foreground loop for development: `stock` every `SEARCH_STOCK_EVERY_MINUTES` (default `schedule.stock_every_minutes`, 30), `shop-sync` per `schedule.shop_sync`. Stock runs in the `watch` process, writing one log line per run and a report file only when stock changed or the run failed (D-19). `shop-sync` runs as a child process, so the model it may load is freed afterwards, and it writes its own report. When both are due, stock runs first. It logs each run, survives a failed run (logs it and waits for the next one), and stops on Ctrl-C, writing `reports/wp4_watch_<timestamp>.md` with the run counts. Nothing is installed. Cron or systemd is decided at the move to .173. *Tested 2026-12-11 with a 1-minute interval: two stock runs a minute apart, then a clean stop on Ctrl-C.*
 
 ---
 
@@ -463,6 +485,13 @@ A development tool, not the WP5 API. It shows what the index can do:
 
 `--mode dense|lexical` runs one list only, for comparison.
 
+**As built (2026-12-11).**
+- **Usage (D-20):** `query "red midi dress" "black kurti" …` runs every query after one model load (5–35 s, about 4.7 GB RAM). With no text it opens a `search>` prompt. Each run writes `reports/wp4_query_<timestamp>.md`.
+- **Filters** follow architecture §8.4: an enum column takes a value or a list (any of them matches), `size` filters on sizes in stock (or all sizes with `--include-out-of-stock`), and `price_inr`, `rating` and `review_count` take `{"$gte": …, "$lte": …}` ranges. Example: `--filters '{"color": ["black"], "size": "xl", "price_inr": {"$lte": 3000}}'`. Unknown columns, values or operators are dropped with a warning.
+- **SQL:** one statement, in which every list reads the version table itself with the filters, so each uses its index (HNSW, GIN on `lex_tsv`, trigram GIN on `name`). The name list is skipped when the full-text list has 10 or more hits. Rows are counted only when there are real filters; without them, search always uses HNSW.
+- **Speed fix (2026-12-11).** The first version took 106 ms p50 and 151 ms p95 on the test queries, against a 60 ms budget (architecture §9). Profiling found two causes. The full-text list ran over a materialised copy of the filtered rows, so it could not use its index. And with `hnsw.ef_search` = 300 the planner chose a full scan over HNSW, which had to fetch every 3 KB embedding from TOAST. Changes: lists read the table directly; `hnsw.ef_search` = 40 with `iterative_scan = relaxed_order` (the planner now uses HNSW: 8 ms instead of 28–36 ms, still 300 rows, 99% overlap with an exact top 100); embeddings stored inline (`SET STORAGE PLAIN`): exact scans went from 19 to 5 ms over 5,900 rows. The live version 2 was rewritten in place (embeddings verified identical) and compacted. **Result: 18 ms p50, 34 ms p95**, with the same recall (§9.1).
+- *Examples, 2026-12-11:* the full cover-up name puts it first in Black. The SKU `100100477831242` returns the White entry in 5 ms. "moissanit ring" finds moissanite rings (stemming). "something warm to layer over a dress" returns sweater dresses, the weak spot the model test found.
+
 ---
 
 ## 9. Checks (`verify`, and at the end of `build` for the new version)
@@ -470,15 +499,30 @@ A development tool, not the WP5 API. It shows what the index can do:
 | Check | Rule |
 |---|---|
 | Inputs | `catalog.csv` and schema SHA-256 = `expected`; `id_map.csv` 20,766 rows, SKU unique; its SHA-256 recorded |
-| Entries | Catalogue entries = 6,186; every catalogue SKU in exactly one entry; shop-only entries counted and listed. **Men's products** (title or type says men's: 29 men's pants on 2026-12-10) are indexed like any product (they are in the shop's women channel) and listed in every build report, so the data can be fixed in Odoo later (decided 2026-12-10). |
+| Entries | *Changed 2026-12-11 (D-17): follow the shop.* Every SKU in the Saleor `women` listing is in exactly one entry, and the entries match what the shop implies (6,186 on 2026-12-11). Archived catalogue products and shop-only entries are counted and listed. ~~Catalogue entries = 6,186; every catalogue SKU in exactly one entry.~~ **Men's products** (title or type says men's: 29 men's pants on 2026-12-10) are indexed like any product (they are in the shop's women channel) and listed in every build report, so the data can be fixed in Odoo later (decided 2026-12-10). |
 | Completeness | Every entry has an embedding of the model's dimension, a non-empty `lex_tsv`, Saleor ids and slug, a price, and an image path (missing images listed) |
 | Filter values | Every `attrs` value and size of a catalogue entry is in `attribute_schema.json` |
-| Prices | `price_inr` = lowest Saleor `women` price of the entry's SKUs, for all entries |
+| Prices | `price_inr` = lowest Saleor `women` price of the entry's SKUs, for all entries (and = the lowest of its per-size prices) |
 | Stock | `search.variant_stock` covers every indexed SKU; `sizes_in_stock` / `in_stock` agree with it; a stock refresh takes < 10 s |
 | Re-run | A second `build` with the same inputs re-embeds 0 entries |
 | Spot check | `openwork-v-neck-slit-cover-up`: 3 entries (beige, black, white), sizes `one size`, ₹2,599 |
 | Query smoke | `query "black openwork knit v-neck cover-up with side slit"` (its full name) → that product first, colour Black (decided 2026-12-11: the generic "black openwork cover up" matches 25 openwork cover-ups, so it is not a pass/fail test); `query <one of its SKUs>` → that product; P-6 gate on the test queries |
 
+
+`build` runs these checks on the new version **strictly**: the table must match the shop. `verify` runs the same checks on the live version and treats differences from the shop (changes since the last `shop-sync`) as warnings. Both run the query smoke test and the P-6 gate through the `query` SQL (§8), not a separate code path.
+
+### 9.1 Result (2026-12-11, `verify` on live version 2)
+
+| Check | Result |
+|---|---|
+| Inputs | PASS: SHA-256s match; `id_map.csv` 20,766 rows, unique |
+| Entries | PASS: 6,186 entries (all catalogue), 20,766 SKUs each in one entry, 0 differences from the shop, 0 archived |
+| Completeness, filter values, prices | PASS: 0 problems |
+| Stock | PASS: 5,900 entries in stock; Odoo read 0.1 s |
+| Re-run | PASS: 0 entries missing from the embedding cache |
+| Spot check, query smoke | PASS (text 42 ms SQL; SKU lookup 1 entry) |
+| P-6 gate | PASS: Recall@50 0.810 (model test 0.810); NDCG@10 0.685 (model test 0.687, the difference is HNSW being approximate) |
+| SQL time on the 40 test queries | 18 ms p50, 34 ms p95 (budget 60 ms) |
 ---
 
 ## 10. Server checks (`checks`, read-only, first)
