@@ -1,12 +1,13 @@
-# Data and run artefacts are never committed (phase_1.md §2.1)
+# Data and run artefacts are never committed (docs/specs/ingestion.md §2.1)
 data/
 logs/
 *.csv
-# Run reports (decided 2026-12-11): new ones stay local; reports already tracked stay in git
+# Run reports stay local (decided 2026-12-11); the Phase 2 reports are kept in docs/runs/phase_2/
 reports/
 
-# Hugging Face cache (HF_HOME is empty in .env, so it lands in the repo root): models, ~3 GB
+# Hugging Face cache: HF_HOME in .env points outside the repo; these catch a run with HF_HOME left empty
 hub/
+xet/
 .agent_harnesses.json
 
 # Secrets

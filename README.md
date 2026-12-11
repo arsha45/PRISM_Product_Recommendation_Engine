@@ -1,15 +1,19 @@
 # PRISM Product Recommendation
 
-Hybrid semantic product search for the PRISM women's fashion channel. Design docs are in [`docs/`](docs/).
+Hybrid semantic product search for the PRISM women's fashion channel. Design docs are in [`docs/`](docs/)
+(reading order in [`docs/README.md`](docs/README.md)).
 
-## Phase 1: dataset load
+Every stage runs through one entry point, `python main.py <stage> <step>`: `ingestion`, `shop-load` and `search`.
+`python main.py search --help` lists a stage's steps.
+
+## Ingestion (Phase 1): dataset → catalogue
 
 Turns the pinned [Livostyle open catalogue](https://github.com/arturayupov/womens-fashion-catalog-open-data)
-(commit `0ce98ce`, MIT) into one row per SKU plus the chatbot's filter schema. Spec: [`docs/phase_1.md`](docs/phase_1.md).
+(commit `0ce98ce`, MIT) into one row per SKU plus the chatbot's filter schema. Spec: [`docs/specs/ingestion.md`](docs/specs/ingestion.md).
 
 | Output | What |
 |---|---|
-| `data/processed/catalog.csv` | 20,766 rows (one per SKU) from 2,938 products, columns as in `src/catalog/config/config.json` |
+| `data/processed/catalog.csv` | 20,766 rows (one per SKU) from 2,938 products, columns as in `config/ingestion.json` |
 | `data/processed/attribute_schema.json` | Filter schema: `number_range`, `enum` (lower-cased values) or `string` per attribute |
 | `logs/catalog/` | `pipeline_<timestamp>.log` (DEBUG) and `run_summary_<timestamp>.json` |
 
@@ -17,16 +21,16 @@ Turns the pinned [Livostyle open catalogue](https://github.com/arturayupov/women
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 
-python3 -m src.catalog.pipeline \
+python main.py ingestion \
     --input      data/raw/livostyle/products.json \
-    --config     src/catalog/config/config.json \
+    --config     config/ingestion.json \
     --output-dir data/processed \
     [--verbose]
 
-pytest tests/catalog -q
+pytest tests/ingestion -q
 ```
 
-The pipeline exits 0 only when every check in `phase_1.md` §6 passes.
+The pipeline exits 0 only when every check in `docs/specs/ingestion.md` §6 passes.
 
 `data/` and `logs/` are not committed. To get the snapshot, copy `data/products.json`, `collections.json`
 and `stats.json` from the commit above into `data/raw/livostyle/` (not `thumbnails/`), for example:
@@ -54,10 +58,10 @@ hashes above.
 
 Phase 1 output on this snapshot: `catalog.csv` SHA-256 `903add53ea01784cf40d17f45674191c969ab575a30abe7f5e143d5c7ada3824`.
 
-## Phase 2: catalogue load (done 2026-12-08)
+## Shop load (Phase 2): catalogue → Saleor + Odoo (done 2026-12-08)
 
 Loads `catalog.csv` into Saleor and Odoo on the .76 server and seeds stock. Spec and decisions:
-[`docs/phase_2.md`](docs/phase_2.md).
+[`docs/specs/shop_load.md`](docs/specs/shop_load.md).
 
 | System | What is loaded |
 |---|---|
@@ -66,23 +70,23 @@ Loads `catalog.csv` into Saleor and Odoo on the .76 server and seeds stock. Spec
 | Stock | Odoo S010 → prism-sync stock worker → Saleor warehouse `prism-central-dc` |
 | `data/processed/id_map.csv` | One row per SKU: Saleor and Odoo ids (not committed) |
 
-Last `verify`: 20/20 checks pass ([`reports/phase_2_verify_20261208_224446.md`](reports/phase_2_verify_20261208_224446.md)).
+Last `verify`: 20/20 checks pass ([`docs/runs/phase_2/phase_2_verify_20261208_224446.md`](docs/runs/phase_2/phase_2_verify_20261208_224446.md)).
 
 Every step is a dry run unless given `--apply`, is idempotent, and writes a report to `reports/`. Settings go
 in `.env` (names in [`.env.example`](.env.example); never committed).
 
 ```bash
-python3 -m src.loader.run server-checks                       # read-only checks of the .76 server
-python3 -m src.loader.run plan                                # read-only plan + baseline of the other channels
-python3 -m src.loader.run saleor-setup     [--apply]
-python3 -m src.loader.run saleor-products  [--apply] [--pilot | --handles a,b | --limit N]
-python3 -m src.loader.run saleor-media     [--apply] [--pilot | --handles … | --limit N] [--workers 4]
-python3 -m src.loader.run odoo-prepare     [--apply] [--d17-confirmed]
-python3 -m src.loader.run odoo-products    [--apply] [--d17-confirmed] [--pilot | --handles … | --limit N]
-python3 -m src.loader.run odoo-stock       [--apply] [--pilot | --handles … | --limit N]
-python3 -m src.loader.run verify                              # read-only: every check in phase_2.md §8
+python main.py shop-load server-checks                       # read-only checks of the .76 server
+python main.py shop-load plan                                # read-only plan + baseline of the other channels
+python main.py shop-load saleor-setup     [--apply]
+python main.py shop-load saleor-products  [--apply] [--pilot | --handles a,b | --limit N]
+python main.py shop-load saleor-media     [--apply] [--pilot | --handles … | --limit N] [--workers 4]
+python main.py shop-load odoo-prepare     [--apply] [--d17-confirmed]
+python main.py shop-load odoo-products    [--apply] [--d17-confirmed] [--pilot | --handles … | --limit N]
+python main.py shop-load odoo-stock       [--apply] [--pilot | --handles … | --limit N]
+python main.py shop-load verify                              # read-only: every check in docs/specs/shop_load.md §8
 
-pytest tests/loader -q                                        # fakes only, no live calls
+pytest tests/shop_load tests/clients -q                       # fakes only, no live calls
 ```
 
 ## Live on .76 beyond this repo (2026-12-08)
@@ -97,35 +101,50 @@ pytest tests/loader -q                                        # fakes only, no l
 Known gaps: a per-size/colour `price_extra` change in Odoo does not trigger the product sync (only product and
 template edits do); storefront product pages are cached for up to an hour unless Saleor webhooks revalidate them.
 
-## WP4 search index (built 2026-12-11)
+## Search index (WP4, built 2026-12-11)
 
-Spec and as-run results: [`docs/wp4_index.md`](docs/wp4_index.md). Runs on .26 (later .173) with a new
+Spec and as-run results: [`docs/specs/search_index.md`](docs/specs/search_index.md). Runs on .26 (later .173) with a new
 `PRISM_Product_Search` database in the existing PostgreSQL. It reads Saleor's public API and Odoo stock (read-only) on .76,
 and never writes to either. The model test chose `google/embeddinggemma-2`. Index version 2 is live: one entry per product +
 colour (6,186), hybrid search (meaning + keywords, RRF), every §9 check passing. Requirements:
-[`docs/prd_requirements.md`](docs/prd_requirements.md) (PRD v2; the PDF is v1).
+[`docs/prd/requirements.md`](docs/prd/requirements.md) (PRD v2; the PDF is v1).
 
 ```bash
 pip install -r requirements.txt -r requirements-index.txt     # torch from the CPU index, see requirements-index.txt
-python3 -m src.search_index.run query "red midi dress" --filters '{"price_inr": {"$lte": 3000}}'   # try searches (no text: a prompt)
-python3 -m src.search_index.run stock          # Odoo free stock → live index
-python3 -m src.search_index.run shop-sync      # new, renamed, removed products and prices from the shop
-python3 -m src.search_index.run verify         # every check, read-only
-python3 -m src.search_index.run watch          # stock every SEARCH_STOCK_EVERY_MINUTES (30), shop-sync nightly; Ctrl-C stops
+python main.py search query "red midi dress" --filters '{"price_inr": {"$lte": 3000}}'   # try searches (no text: a prompt)
+python main.py search stock          # Odoo free stock → live index
+python main.py search shop-sync      # new, renamed, removed products and prices from the shop
+python main.py search verify         # every check, read-only
+python main.py search watch          # stock every SEARCH_STOCK_EVERY_MINUTES (30), shop-sync nightly; Ctrl-C stops
 ```
 
-The loader's `verify` outbox check was updated for the women product sync (D-20): women rows are expected, rows that cross between `women` and the other channels fail (see `docs/phase_2.md` §8).
+The loader's `verify` outbox check was updated for the women product sync (D-20): women rows are expected, rows that cross between `women` and the other channels fail (see `docs/specs/shop_load.md` §8).
 
 ## Layout
 
+One folder per pipeline stage. Tests mirror `src/` (`tests/retrieval/test_filters.py` tests `src/retrieval/filters.py`).
+
 ```
-src/common/        logger_config.py, csv_io.py   shared helpers
-src/catalog/       config/config.json, flatten.py, schema_generator.py, pipeline.py   (Phase 1)
-src/loader/        config/config.json, one module per step, Saleor/Odoo clients, plan, verify, run.py (Phase 2)
-tests/catalog/     unit tests + full run on the snapshot
-tests/loader/      unit tests of the loader with fake Saleor/Odoo clients
-src/search_index/  config/config.json, shop, build, swap, stock, shop_sync, query, index_checks, verify, watch, model_test, run.py (WP4)
-tests/search_index/ unit tests of the pure parts (no live calls)
-evals/wp4_model_test/ the 40 reviewed test queries and their graded products
-reports/           Phase 2 run reports and the pre-load baseline (in git); WP4 run reports (local only: reports/ is gitignored since 2026-12-11)
+main.py                 the one entry point: python main.py <stage> <step>
+config/                 ingestion.json, shop_load.json, search.json (run settings; secrets stay in .env)
+src/
+  ingestion/            dataset JSON → catalog.csv + attribute_schema.json: flatten, attribute_schema, checks, pipeline
+  shop_load/            catalogue → Saleor + Odoo (ran on .76): plan/ (model, build_plan, slugs), saleor/ (setup,
+                        products, media, read), odoo/ (products, stock), id_map, preview, server_checks, verify
+  documents/            one search entry per product + colour: entry, from_catalog, from_shop, text, desired_state
+  embeddings/           embedder (model on CPU), cache (search.embedding_cache), memory_guard
+  vectordb/             PRISM_Product_Search: connection, schema (init-db), versions, writes, build, swap, id_map_load
+  retrieval/            filters, hybrid_sql, search, cards, query (the `query` command)
+  sync/                 keeping the index fresh: stock, shop_sync, watch
+  evaluation/           metrics, seed_queries, model_test, index_checks, verify, server_checks
+  clients/              outside systems: saleor_public (no token), saleor_admin (token, shop_load only),
+                        odoo_readonly (read-only SQL), odoo_rpc (XML-RPC, shop_load only)
+  common/               settings (.env, repo root), logging_setup, files (CSV, SHA-256), report, keys
+  cli/                  argument parsing per stage, called by main.py
+tests/                  mirrors src/; fakes only, no live calls
+evals/seed_queries/     the 40 reviewed test queries and their graded products
+docs/                   prd/, specs/ (ingestion, shop_load, search_index), reference/, runs/phase_2/ (Phase 2 reports)
+reports/  logs/         run reports and logs, local only (gitignored)
 ```
+
+Later work packages add `src/api/` (WP5 search API), `src/llm/` and `src/prompts/` (WP6 chat).
