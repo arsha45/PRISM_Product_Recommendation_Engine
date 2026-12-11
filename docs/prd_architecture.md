@@ -1,12 +1,12 @@
 # Hybrid Semantic Product Search Chatbot — Architecture
 
-> **About this file.** `docs/prd_architecture.md` is the **architecture and design document** (its own version 2.2), formerly `hybrid_search_architecture.md`. The **requirements** are in `docs/prd_requirements.md` (PRD v2.0). It replaces the original PRD v1.0, the PDF `Hybrid_Semantic_Product_Search_PRD.pdf`. Mentions of "PRD v1" below mean that PDF, not this file.
+> **About this file.** `docs/prd_architecture.md` is the **architecture and design document** (its own version 2.3), formerly `hybrid_search_architecture.md`. The **requirements** are in `docs/prd_requirements.md` (PRD v2.0). It replaces the original PRD v1.0, the PDF `Hybrid_Semantic_Product_Search_PRD.pdf`. Mentions of "PRD v1" below mean that PDF, not this file.
 
 | Item | Value |
 |---|---|
-| Version | 2.1. **Changed 2026-12-08 (2.0):** the source is now the open Livostyle dataset instead of the client's Magento CSV; preprocessing and AI enrichment are removed. **2.1 (2026-12-08, evening):** updated to the as-built state after WP1, WP3, the women storefront, women order routing and the prism-sync women product sync (D-20, D-21). **2.2 (2026-12-10):** WP4 decisions (D-22 to D-26): index on .26 then .173 in an existing PostgreSQL, embedding model chosen by test, all descriptive fields embedded, the index follows the shop, Saleor price; answers OQ-05 and OQ-09. Spec: `docs/wp4_index.md`. PRD v2: `docs/prd_requirements.md`. |
-| Date | 2026-12-10 (v2.0/2.1: 2026-12-08; v1.0: 2026-12-04) |
-| Status | **WP0 (for WP3), WP1 and WP3 done and verified** on the .76 server (172.27.133.76): 2,938 products / 20,766 variants / 14,102 images live in Saleor's `women` channel and in Odoo under `All / Women`, stock seeded (§6.0). Women storefront live at `http://172.27.133.76:8302/` (widget not yet built). **Next: WP4 index on .26 (§7, `docs/wp4_index.md`, draft 2026-12-10).** Specs: `docs/phase_1.md`, `docs/phase_2.md`, `docs/wp4_index.md`. |
+| Version | 2.1. **Changed 2026-12-08 (2.0):** the source is now the open Livostyle dataset instead of the client's Magento CSV; preprocessing and AI enrichment are removed. **2.1 (2026-12-08, evening):** updated to the as-built state after WP1, WP3, the women storefront, women order routing and the prism-sync women product sync (D-20, D-21). **2.2 (2026-12-10):** WP4 decisions (D-22 to D-26): index on .26 then .173 in an existing PostgreSQL, embedding model chosen by test, all descriptive fields embedded, the index follows the shop, Saleor price; answers OQ-05 and OQ-09. **2.3 (2026-12-11):** WP4 built and verified on .26: EmbeddingGemma 2 chosen by the model test (§7.3), index version 2 live, all checks pass; the index follows the shop for entry counts and products added in Odoo (§7.4); stock every 30 min; hybrid SQL as built (§8.2), 34 ms p95. Spec and results: `docs/wp4_index.md`. PRD v2: `docs/prd_requirements.md`. |
+| Date | 2026-12-11 (v2.2: 2026-12-10; v2.0/2.1: 2026-12-08; v1.0: 2026-12-04) |
+| Status | **WP0 (for WP3), WP1 and WP3 done and verified** on the .76 server (172.27.133.76): 2,938 products / 20,766 variants / 14,102 images live in Saleor's `women` channel and in Odoo under `All / Women`, stock seeded (§6.0). Women storefront live at `http://172.27.133.76:8302/` (widget not yet built). **WP4 index built and verified on .26 (2026-12-11):** `PRISM_Product_Search` version 2 live (6,186 entries, EmbeddingGemma 2, hybrid search; `docs/wp4_index.md` §9.1). Next in the plan (§14): WP5 search API. Specs: `docs/phase_1.md`, `docs/phase_2.md`, `docs/wp4_index.md`. |
 | Scope | Open women's fashion dataset (JSON) → flat catalogue + attribute schema → Odoo and Saleor (new women's channel) → hybrid search index → product-search chatbot in the storefront |
 | Inputs | [Livostyle Women's Fashion Catalog — Open Data](https://github.com/arturayupov/womens-fashion-catalog-open-data) (MIT, pinned to commit `0ce98ce`, synced 2026-10-18), `docs/prd_requirements.md` (PRD v2, 2026-12-10; v1 `docs/Hybrid_Semantic_Product_Search_PRD.pdf` kept as history), `docs/prism_sync_layer_working.md`, the old POC in `poc1_virtual_shopping_bot` (schema generator and filter-extraction prompt) |
 | Code read | `prism-sync` (branch `develop`; `main` commit `c238cdc` for D-20), `retail_shared_mcp` (`main`), `prism_voice_backend` (`main`), `saleor-platform`, `saleor-storefront` (local copies), and live Saleor GraphQL (read-only) |
@@ -230,7 +230,7 @@ flowchart LR
 | ~~Enrichment (WP2)~~ | — | **Removed** (D-04). The number is kept so the other WP numbers stay stable. |
 | Loader (WP3) — **done** | Python CLI, idempotent, `src/loader/` | Wrote the catalogue file to Saleor (GraphQL, with images) and Odoo (XML-RPC), seeded stock, wrote `id_map.csv` (`phase_2.md`). Later Odoo changes reach Saleor through D-20. |
 | `PRISM_Product_Search` DB | PostgreSQL + pgvector, a new database in an existing PostgreSQL (18 on .26 for development, later .173; D-22) | Search schema, id map, search logs. |
-| Indexer (WP4) | Python CLI, `src/search_index/` (full build, versions, stock refresh, shop sync, query tool, model test; `wp4_index.md`) | Builds colourway documents from the catalogue file + id map + Saleor (names, prices, images, new products) + stock, embeds changed ones (by content hash), refreshes stock every 2 min, syncs from the shop nightly (D-25). |
+| Indexer (WP4) | Python CLI, `src/search_index/` (full build, versions and swap, stock refresh, shop sync, query tool, verify, watch, model test; `wp4_index.md`) | Builds colourway documents from the catalogue file + id map + Saleor (names, prices, images, new products) + stock, embeds changed ones (by content hash), refreshes stock every 2 min, syncs from the shop nightly (D-25). |
 | Search API (WP5) | FastAPI, internal only | Hybrid retrieval, filters, RRF, optional rerank, business rules, collapse to style, lookups. |
 | Chat service (WP6) | FastAPI + LangGraph, SSE | Conversation, query understanding through a tool call, grounded replies, guards, session state. |
 | Chat widget (WP7) | Next.js component + API route | UI. Streams replies, renders product cards, proxies to the chat service. |
@@ -474,17 +474,17 @@ Every step is idempotent. Re-running it upserts by key (SKU, `externalReference`
 
 | Part | Content |
 |---|---|
-| **Embedded text** (dense) | **Every descriptive field (D-24):** title + product type + category + colour + `ai_summary` + **description** + the attributes in plain words (length, fit, silhouette, pattern, material, style, season, closure, best_for, care) + tags. About 320 tokens per document (max ~460). For products added in Odoo, the same template is filled from Saleor (no summary or tags). Example (before D-24, without the description): *"Ruffle Hem High-Low Midi Dress with 3/4 Sleeves – Plus Size. Dress. Colour: Burgundy. A plus size midi dress with a boat neck, 3/4 sleeves, ruffle hem and high-low hemline, made from 95% polyester and 5% spandex… Length: midi. Fit: regular. Silhouette: A-line. Pattern: abstract. Material: polyester, spandex, velvet. Style: cocktail, elegant. Season: all-season. Best for: everyday, date night, events. Tags: boat neck, cocktail party, holiday party…"* |
+| **Embedded text** (dense) | **Every descriptive field (D-24):** title + product type + category + colour + `ai_summary` + **description** + the attributes in plain words (length, fit, silhouette, pattern, material, style, season, closure, best_for, care) + tags. Measured in WP4: at most 731 tokens (EmbeddingGemma 2 tokenizer), median about 1,270 characters. For products added in Odoo, the same template is filled from Saleor (no summary or tags; product type left empty, `wp4_index.md` D-18); a new colour of a catalogue product copies that product's text. Example (before D-24, without the description): *"Ruffle Hem High-Low Midi Dress with 3/4 Sleeves – Plus Size. Dress. Colour: Burgundy. A plus size midi dress with a boat neck, 3/4 sleeves, ruffle hem and high-low hemline, made from 95% polyester and 5% spandex… Length: midi. Fit: regular. Silhouette: A-line. Pattern: abstract. Material: polyester, spandex, velvet. Style: cocktail, elegant. Season: all-season. Best for: everyday, date night, events. Tags: boat neck, cocktail party, holiday party…"* |
 | **Lexical text** (full text, weighted) | A: title, product type. B: colour, attribute values, tags. C: `ai_summary`, description, best_for and care text. Tags are search text here and in the embedding, never a filter (D-24). |
 | **Filter attributes** (not embedded) | `attrs` (JSONB): every enum column of the attribute schema at style or colourway level (product_type, category, color, material, fit, style, pattern, length, silhouette, season, closure), lower-cased exactly as in the schema. Plus typed columns `price_inr`, `rating`, `sizes[]`, `sizes_in_stock[]` (lower-cased), `in_stock`, `created_at`. |
 | **Display payload** | product_id, Saleor name and slug, image **path** (Saleor media; the host comes from `SALEOR_MEDIA_BASE_URL`, so a new domain needs no re-index, OQ-07), variant ids and Saleor prices by size (D-25), colour count of the style, rating |
 | **Exact lookup** | SKUs[] (GIN), used for the code fast path |
 
-No chunking is needed. Each document is about 150–300 tokens.
+No chunking is needed: every document fits the 1,024-token window the indexer uses.
 
 ### 7.2 Index schema (sketch)
 
-> **As specified for WP4 (2026-12-10):** the full DDL is in `wp4_index.md` §4.2. Differences from this sketch: one table per index version (`colourway_doc_v<N>`) behind the view; `embedding` has the chosen model's dimension (768, or 1024 for Qwen3-0.6B); `image_path` instead of `image_url`; added `source` (`catalog`/`shop`), `price_max_inr`, `variant_prices`, `colour_count`, `review_count`, `saleor_updated_at`; plus `search.id_map`, `search.embedding_cache` and `search.index_version`.
+> **As specified for WP4 (2026-12-10):** the full DDL is in `wp4_index.md` §4.2. Differences from this sketch: one table per index version (`colourway_doc_v<N>`) behind the view; `embedding` has the chosen model's dimension (768, or 1024 for Qwen3-0.6B); `image_path` instead of `image_url`; added `source` (`catalog`/`shop`), `price_max_inr`, `variant_prices`, `colour_count`, `review_count`, `saleor_updated_at`; plus `search.id_map`, `search.embedding_cache` and `search.index_version`. **As built (2026-12-11):** `embedding` is stored inline (`SET STORAGE PLAIN`, not TOAST), and the view is swapped by `swap --version N` after the user's OK.
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -526,7 +526,7 @@ CREATE TABLE search.variant_stock (sku text PRIMARY KEY, doc_id text, size text,
 
 An enum filter with several values (D-19) becomes `attrs->>'color' = ANY(:values)`. A size filter becomes `sizes_in_stock && :sizes`. Number ranges become plain comparisons on the typed columns. The search API builds these from the attribute schema, so a new enum column needs no code change.
 
-The live tables are reached through a view `search.colourway_doc_live`, so a full re-index can swap tables (§7.5). At this size HNSW is optional: exact scans over 6k rows take milliseconds. Keep HNSW with pgvector iterative scan (`hnsw.iterative_scan = relaxed_order`) so filtered queries never return too few rows. When the facet counts show that filters leave fewer than about 2,000 rows, the search API forces an exact scan. This is the PRD's FR-4 fallback.
+The live tables are reached through a view `search.colourway_doc_live`, so a full re-index can swap tables (§7.5). At this size HNSW is optional: exact scans over 6k rows take milliseconds. Keep HNSW with pgvector iterative scan (`hnsw.iterative_scan = relaxed_order`) so filtered queries never return too few rows. When the facet counts show that filters leave fewer than about 2,000 rows, the search API forces an exact scan. This is the PRD's FR-4 fallback. *As built (2026-12-11): the query counts the rows its filters leave (only when there are filters) and scans exactly below 2,000; otherwise HNSW with `hnsw.ef_search` = 40 and `iterative_scan = relaxed_order`, which keeps the planner on the index (`wp4_index.md` §8).*
 
 ### 7.3 Embedding model
 
@@ -540,14 +540,16 @@ The live tables are reached through a view `search.colourway_doc_live`, so a ful
 
 Rule (proposal P-1 in `wp4_index.md`): pick the best hybrid NDCG@10. A slower model must beat a faster one by ≥ 0.02, and query embedding p95 must be ≤ 100 ms on .26. Not tested: models of 8B and more (too slow without a GPU), non-commercial weights (Jina v5, OpenEmbed), and external APIs (Gemini embeddings: network hop, quota, and shopper text leaves our servers). bge-m3 comes back only if Hindi/Hinglish queries matter.
 
+**Result (2026-12-11, `wp4_index.md` §7.3):** `google/embeddinggemma-2` with the description, hybrid NDCG@10 0.687 (Qwen3-0.6B 0.644, bge-base 0.631, keyword only 0.550), query p95 74 ms, about 4.7 GB RAM. Qwen3 was not eligible (p95 215 ms).
+
 ### 7.4 Updates
 
 | Change | Trigger | Action |
 |---|---|---|
 | Stock | Every 30 min (2026-12-11; was 2 min): read-only SQL on Odoo (the same join as `stock_sync.py`: `stock_quant` → `product_product` → internal locations of **S010**, **restricted to templates under `All / Women` (category 22, child_of)**, because S010 also holds `online`/`social`/`outlet`/`fmcg` stock) | Update `variant_stock`, then recompute `sizes_in_stock` and `in_stock` for the affected documents. No re-embedding. |
 | Price or name change | An Odoo edit, carried to Saleor by D-20; seen by the **shop sync** (Saleor public API, nightly, configurable; D-25) | A price updates the payload only (the card price is the Saleor `women` price). A name change rebuilds the document and re-embeds it (`content_hash` changed). |
-| New product created in Odoo | D-20 creates it in Saleor (`externalReference` `odoo-tmpl-<id>`); seen by the shop sync | Indexed from Saleor data (name, description, category, type, `w-*` values). No `ai_summary`, tags or rating, so it ranks a little lower. Attribute values outside the schema are reported. |
-| Product removed or unlisted | An Odoo archive (D-20 removes the `women` listing); seen by the shop sync | Delete the document. |
+| New product created in Odoo | D-20 creates it in Saleor (`externalReference` `odoo-tmpl-<id>`); seen by the shop sync | Indexed from Saleor data (name, description, category, `w-*` values; the product type stays empty, `wp4_index.md` D-18). No `ai_summary`, tags or rating, so it ranks a little lower. Attribute values outside the schema are reported. A new size or colour of a catalogue product joins or copies its catalogue entry. |
+| Product removed or unlisted | An Odoo archive (D-20 removes the `women` listing); seen by the shop sync | Delete the document; listed in reports, not a check failure (`wp4_index.md` D-17). `build` and the shop sync stop without writing if more than 5% would disappear at once. |
 | Attributes, images or category of a known product | Not carried to Saleor by D-20 (R-10) | Not updated; a new snapshot and a full build cover them |
 | Drift | The shop sync report: Saleor vs `id_map`, and **Odoo vs Saleor prices** (read-only SQL) | Logged, not fixed: price mismatches are the symptom of OQ-10. |
 
@@ -597,6 +599,8 @@ fused AS (
   FROM (SELECT * FROM dense UNION ALL SELECT * FROM lex) u GROUP BY doc_id)
 SELECT d.*, fused.rrf FROM fused JOIN f d USING (doc_id) ORDER BY rrf DESC LIMIT 100;
 ```
+
+**As built in WP4 (2026-12-11, `src/search_index/query.py`).** The same lists and fusion, with one change of shape: each list reads the version table **directly** with the hard filters, instead of a shared `f` CTE. A materialised `f` stops the GIN and HNSW indexes from being used. That first version took 151 ms p95; now it takes **18 ms p50 and 34 ms p95** on the 40 test queries. Each list keeps at most 2 colourways per product; the `pg_trgm` name list runs only when full text has fewer than 10 hits.
 
 - The **hard filters** are pushed inside both lists (PRD FR-4). `in_stock` is a hard filter by default. "Size M" becomes `sizes_in_stock && ARRAY['m']`.
 - `:tsq` is built from the semantic query plus keywords with `websearch_to_tsquery('english', …)`, after synonym expansion (§8.4). A `pg_trgm` similarity on `name` catches typos ("openwork cover up", "moissanit ring") as a third list when the full-text list is short.
@@ -827,6 +831,8 @@ The same golden set runs against lexical-only, dense-only, hybrid, hybrid + rera
 | **3. Production** | Move the index to .173 and schedule its jobs (D-22); updates for images and attributes of known products (new, renamed and removed products and prices are already covered by D-20 + the WP4 shop sync, D-25); monitoring and alerts; A/B test (10% traffic); `search_catalog` MCP tool for voice; image embeddings as a third RRF list (§5.5); new-item exposure slots; click-log learning (fine-tune after 50k pairs) | Online lift is statistically significant; drift checks stay clean for 2 weeks |
 
 **Status 2026-12-08:** Phase 0 checks done for WP3 (`reports/phase_2_server_checks.md`; LiteLLM items open). Phase 1: WP1 ✅, WP3 ✅, women order routing ✅, women product sync ✅ (D-20), WP7 storefront deployed (widget pending). **Next: WP4** — decisions taken 2026-12-10 (D-22 to D-26), spec drafted in `docs/wp4_index.md`, runs on .26.
+
+**Status 2026-12-11:** WP4 built and verified on .26: index version 2 live, all checks pass (`wp4_index.md` §9.1). On the 40 seed queries it scores Recall@50 0.810 and NDCG@10 0.687, below the MVP targets of §10.2 / PRD §6; query understanding (WP6), the optional reranker and WP8's golden set come next. Next in the plan: WP5 search API.
 
 **How success is measured:** the offline targets in §10.2 gate each phase. In production, the primary metric is **add-to-cart rate from chat sessions**, with guardrails on zero grounding errors, zero-result rate and p95 latency.
 

@@ -4,7 +4,7 @@
 |---|---|
 | Version | 0.2, as built (decisions 2026-12-10 and 2026-12-11) |
 | Status | **Built and running on .26** (branch `feature/wp4-index`, 2026-12-11). Every step is written and has run against real data: `checks`, `init-db`, `load-id-map`, `resolve-queries`, `model-test` (**EmbeddingGemma 2** chosen, §7.3), `build` (version 2: all §9 checks pass, 0 re-embedded), `swap` (**version 2 is live**, user's OK), `stock`, `shop-sync` (write path tested, §6.3), `query`, `verify` (all checks pass, §9.1) and `watch` (§6.4). Version 1 failed only the old smoke query; its table was dropped on 2026-12-11 with the user's OK (row kept in `search.index_version`, status `dropped`). Open: scheduling at the move to .173 (§11). |
-| Date | 2026-12-10 |
+| Date | 2026-12-10 (spec); 2026-12-11 (as built) |
 | Work package | WP4 Index (`prd_architecture.md` §7, §14; requirements in `docs/prd_requirements.md` v2) |
 | Runs on | **Development: 172.27.133.26** (this machine), PostgreSQL 18 on `127.0.0.1:5432`. **Later: 172.27.133.173** (§11). Both read Saleor and Odoo on **.76**. |
 | Inputs | `data/processed/catalog.csv` + `attribute_schema.json` (Phase 1, re-generated here with identical SHA-256); `data/processed/id_map.csv` (**copied from .76** by the user); Saleor `women` channel through the **public** GraphQL API (no token); Odoo stock through prism-sync's **read-only DSN** |
@@ -81,7 +81,7 @@ All answered by the user in this session. They update the architecture doc (v2.2
 | D-19 | What `watch` writes (2026-12-11) | One log line per run. A `stock` report file only when stock changed or the run failed; every `shop-sync` run writes its report. |
 | D-20 | How `query` is used (2026-12-11) | **Several queries per call** after one model load; `query` with no text opens a prompt. |
 
-### 2.1 Proposals in this draft (review)
+### 2.1 Proposals (used as written: the user started WP4 without changes)
 
 | # | Proposal | Alternative |
 |---|---|---|
@@ -155,8 +155,8 @@ python3 -m src.search_index.run build [--model <name>] [--dry-run]     # writes 
 python3 -m src.search_index.run swap --version N        # makes version N live (asks first)
 python3 -m src.search_index.run stock [--dry-run]       # Odoo free stock → index (§6.2)
 python3 -m src.search_index.run shop-sync [--dry-run]   # Saleor women channel → index (§6.3)
-python3 -m src.search_index.run watch                   # stock + shop-sync on the config schedule; Ctrl-C stops
-python3 -m src.search_index.run query "red midi dress" [--filters '{"price_inr": {"$lte": 4000}}'] \
+python3 -m src.search_index.run watch                   # stock every SEARCH_STOCK_EVERY_MINUTES + shop-sync on the config schedule; Ctrl-C stops
+python3 -m src.search_index.run query "red midi dress" ["black kurti" …] [--filters '{"price_inr": {"$lte": 4000}}'] \
         [--mode hybrid|dense|lexical] [--limit 10] [--include-out-of-stock]
 python3 -m src.search_index.run verify                  # read-only: every check in §9
 pytest tests -q
@@ -572,7 +572,7 @@ Written to `reports/wp4_checks_<timestamp>.md`. *Run 2026-12-10: all pass; one w
 | If check 3 fails | .76 | Decide whether .76's PostgreSQL may accept that login from .26 (`pg_hba.conf` + reload is a live-system change) |
 | After `model-test` | — | Review the report and pick the model (done 2026-12-11: `embeddinggemma-2`) |
 
-## Appendix B. Handoff prompt (paste into Claude Code on .26)
+## Appendix B. Handoff prompt (used 2026-12-10 to start WP4; kept for the record)
 
 > You are working on **172.27.133.26** in `/home/arsha/Desktop/PRISM_Product_Recommendation`. Implement and run **WP4: Search index** as specified in `docs/wp4_index.md`. Read it fully, then `prd_architecture.md` §7–§8 and `docs/prd_requirements.md`.
 >

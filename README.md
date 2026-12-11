@@ -127,5 +127,5 @@ tests/loader/      unit tests of the loader with fake Saleor/Odoo clients
 src/search_index/  config/config.json, shop, build, swap, stock, shop_sync, query, index_checks, verify, watch, model_test, run.py (WP4)
 tests/search_index/ unit tests of the pure parts (no live calls)
 evals/wp4_model_test/ the 40 reviewed test queries and their graded products
-reports/           Phase 2 run reports (one per step run) and the pre-load baseline
+reports/           Phase 2 run reports and the pre-load baseline (in git); WP4 run reports (local only: reports/ is gitignored since 2026-12-11)
 ```
