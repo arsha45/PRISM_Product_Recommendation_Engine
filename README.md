@@ -99,7 +99,9 @@ template edits do); storefront product pages are cached for up to an hour unless
 
 ## Next: WP4 search index
 
-Planning starts from `docs/hybrid_search_architecture.md` §7 (inputs and open points in §7.6 and OQ-09).
+Spec (draft, decisions 2026-12-10): [`docs/wp4_index.md`](docs/wp4_index.md). Runs on .26 (later .173) with a new
+`PRISM_Product_Search` database in the existing PostgreSQL. It reads Saleor's public API and Odoo stock (read-only) on .76, and
+chooses the embedding model by a test. Requirements: [`docs/prd_requirements.md`](docs/prd_requirements.md) (PRD v2; the PDF is v1).
 The loader's `verify` outbox check was updated for the women product sync (D-20): women rows are expected, rows that cross between `women` and the other channels fail (see `docs/phase_2.md` §8).
 
 ## Layout

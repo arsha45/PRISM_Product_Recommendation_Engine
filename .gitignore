@@ -2,6 +2,12 @@
 data/
 logs/
 *.csv
+# Run reports (decided 2026-12-11): new ones stay local; reports already tracked stay in git
+reports/
+
+# Hugging Face cache (HF_HOME is empty in .env, so it lands in the repo root): models, ~3 GB
+hub/
+.agent_harnesses.json
 
 # Secrets
 .env
