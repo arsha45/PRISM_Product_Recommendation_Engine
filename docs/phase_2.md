@@ -5,7 +5,7 @@
 | Version | 1.1, as run on .76 (decisions 2026-12-08) |
 | Status | Loaded and verified on 2026-12-08: `verify` 20/20 ([`reports/phase_2_verify_20261208_224446.md`](../reports/phase_2_verify_20261208_224446.md)). Warehouse: Odoo S010 / Saleor `prism-central-dc` |
 | Date | 2026-12-08 |
-| Work package | WP3 Loader (`hybrid_search_architecture.md` §6, §14) |
+| Work package | WP3 Loader (`prd_architecture.md` §6, §14) |
 | Runs on | The **.76 server** (Odoo 17 at `http://172.27.133.76:8069`, Saleor 3.23 at `http://172.27.133.76:8000/graphql/`), by a Claude Code session started from the handoff prompt in the Appendix |
 | Input | `data/processed/catalog.csv` (20,766 rows) from Phase 1, re-generated on .76; `data/raw/livostyle/products.json` (image alt text only) |
 | Outputs | Saleor: `women` channel, Women category tree, 3 product types, 10 `w-*` attributes, 2,938 products, 20,766 variants, 14,102 images. Odoo: 2,938 templates, 20,766 variants, seeded stock. `data/processed/id_map.csv`. Run reports in `reports/`. |
@@ -347,7 +347,7 @@ One row per SKU, written by steps 2 and 4 (upserted, sorted by SKU):
 
 `sku, product_id, colourway_key, saleor_product_id, saleor_variant_id, saleor_slug, odoo_template_id, odoo_product_id, loaded_at, source_commit`
 
-`colourway_key` = `product_id` + `--` + lower-cased colour (as in architecture §6.4). WP4 loads this file into `search.id_map` when the `prism_search` database exists.
+`colourway_key` = `product_id` + `--` + lower-cased colour (as in architecture §6.4). WP4 loads this file into `search.id_map` when the `PRISM_Product_Search` database exists.
 
 ---
 
@@ -413,7 +413,7 @@ Report each in `reports/phase_2_server_checks.md`. Read-only.
 | P-1 | Odoo uses **separate** attributes `W Colour`, `W Size`, `W Material` … (like Saleor's `w-*`) | Reuse the existing Odoo `Colour`/`Size` attributes (adds ~790 values to shared lists) |
 | P-2 | The same merge rule (§4.3) applies to Odoo value names, so Odoo and Saleor show the same names | Odoo keeps every spelling as written |
 | P-3 | Colour-matched images are assigned to their variants (§5.3) | Product-level images only |
-| P-4 | The id map is a CSV in Phase 2; WP4 loads it into `prism_search` | Create `prism_search` and the table now |
+| P-4 | The id map is a CSV in Phase 2; WP4 loads it into `PRISM_Product_Search` | Create `PRISM_Product_Search` and the table now |
 | P-5 | Seed formula per SKU (§6.4), seed `20261208` | Any other seed or distribution |
 | P-6 | Women order routing (`deploy/order-worker` channel map → Odoo sales team) is **out of scope** here | Include it in Phase 2 |
 

@@ -1,0 +1,341 @@
+{
+  "version": 1,
+  "status": "DRAFT, awaiting user review (wp4_index.md §7.1, D-13)",
+  "grading": "Per product (card level). 2 = exactly what was asked; 1 = close. Recall@50 counts grades 1 and 2 and is divided by min(50, correct products). Filters are hard: they stand in for what WP6 pulls out of the sentence, and are applied to every model alike. `python3 -m src.search_index.run resolve-queries` turns the rules into relevant.json (correct products per query) and queries_review.md; edit the rules here, never relevant.json.",
+  "colour_families": {
+    "black": ["black", "ash black", "vintage black", "charcoal black", "black charcoal", "spot black"],
+    "red": ["red", "deep red", "scarlet", "ruby", "cherry"],
+    "red_near": ["burgundy", "wine", "wine red", "brick red", "rose red", "plum red", "mauve red", "purplish red", "watermelon red", "red multi", "red floral", "red print", "orange-red", "red-violet"],
+    "navy": ["navy", "dark navy", "navy blue", "deep navy", "lt navy"],
+    "navy_near": ["dark blue", "royal blue", "blue"],
+    "pink": ["pink", "blush pink", "hot pink", "dusty pink", "fuchsia pink", "fuchsia", "blush", "pale pink", "light pink", "baby pink", "soft pink", "candy pink", "deep pink", "rose pink", "carnation pink", "watermelon pink", "pale blush", "rose"],
+    "pink_near": ["deep rose", "lt rose", "rose lt", "pink multi", "coral pink", "peach pink", "rouge pink", "neon pink", "pink purple"],
+    "beige": ["beige", "sand beige", "sand", "h beige", "nude", "oatmeal", "khaki", "khaki color"],
+    "beige_near": ["cream", "ivory", "ivory white", "ivory cream", "cream white", "camel", "deep camel", "vintage camel", "tan"]
+  },
+  "queries": [
+    {
+     "id": "n01",
+     "slice": "name",
+     "text": "openwork knit cover up",
+     "rule_2": {"handle": ["openwork-v-neck-slit-cover-up"]},
+     "rule_1": {"category": ["cover ups"], "title~": ["openwork"]},
+     "note": "The named product; other openwork cover-ups are close."
+    },
+    {
+     "id": "n02",
+     "slice": "name",
+     "text": "plaid flanel shacket",
+     "rule_2": {"handle": ["button-down-collared-neck-plaid-flannel-shacket"]},
+     "rule_1": {"product_type": ["shacket", "denim shacket", "shirt jacket"]},
+     "note": "Typo 'flanel'. The only flannel shacket; other shackets are close."
+    },
+    {
+     "id": "n03",
+     "slice": "name",
+     "text": "haltr neck criss cross satin maxi dress",
+     "rule_2": {"handle": ["halter-neck-crisscross-satin-maxi-dress"]},
+     "rule_1": {"category": ["dresses"], "length": ["maxi"], "material": ["satin"]},
+     "note": "Typo 'haltr', 'criss cross' split. Other satin maxi dresses are close."
+    },
+    {
+     "id": "n04",
+     "slice": "name",
+     "text": "ocean starfish necklace",
+     "rule_2": {"handle": ["18k-gold-plated-ocean-theme-necklace-with-starfish-pendant"]},
+     "rule_1": {"category": ["necklaces"], "text~": ["ocean", "sea ", "shell", "beach"]},
+     "note": "Other ocean/beach-themed necklaces are close."
+    },
+    {
+     "id": "n05",
+     "slice": "name",
+     "text": "fringe sequin midi dress",
+     "rule_2": {"handle": ["fringed-asymmetrical-hem-dress"]},
+     "rule_1": {"category": ["dresses"], "title~": ["sequin"]},
+     "note": "Title is 'Fringed Sequin Midi Dress with Asymmetrical Hem' (the handle doesn't say sequin). Other sequin dresses are close."
+    },
+    {
+     "id": "n06",
+     "slice": "name",
+     "text": "sheer lace cover-up half sleve",
+     "rule_2": {"handle": ["lace-half-sleeve-sheer-cover-up"]},
+     "rule_1": {"category": ["cover ups"], "any_of": [{"material": ["lace"]}, {"title~": ["lace"]}]},
+     "note": "Typo 'sleve', words reordered. Other lace cover-ups are close."
+    },
+    {
+     "id": "a01",
+     "slice": "type_attributes",
+     "text": "velvet dress",
+     "rule_2": {"category": ["dresses", "nightgowns"], "any_of": [{"material": ["velvet"]}, {"title~": ["velvet"]}]},
+     "rule_1": {"category": ["dresses"], "material~": ["satin", "velour", "silk"]},
+     "note": "Only a few velvet dresses exist; satin/velour/silk dresses are close."
+    },
+    {
+     "id": "a02",
+     "slice": "type_attributes",
+     "text": "high waisted wide leg pants",
+     "rule_2": {"category": ["trousers", "cargo pants", "track pants", "sweatpants"], "all_of": [{"any_of": [{"silhouette": ["wide-leg", "wide leg"]}, {"title~": ["wide leg", "wide-leg"]}]}, {"any_of": [{"fit~": ["high-waist", "high waist", "high rise"]}, {"silhouette~": ["high-waist", "high waist"]}, {"title~": ["high waist", "high-waist", "high rise", "high-rise"]}]}], "not": {"title~": ["men's"]}},
+     "rule_1": {"category": ["trousers", "cargo pants", "track pants", "sweatpants"], "any_of": [{"silhouette": ["wide-leg", "wide leg"]}, {"title~": ["wide leg", "wide-leg"]}], "not": {"title~": ["men's"]}},
+     "note": "Wide leg AND high waist is exact; wide-leg pants without high waist are close. Men's pants are never correct."
+    },
+    {
+     "id": "a03",
+     "slice": "type_attributes",
+     "text": "floral maxi dress",
+     "rule_2": {"category": ["dresses"], "length": ["maxi"], "any_of": [{"pattern~": ["floral"]}, {"title~": ["floral"]}]},
+     "rule_1": {"category": ["dresses"], "any_of": [{"pattern~": ["floral"]}, {"title~": ["floral"]}], "length": ["long", "midi"]},
+     "note": "Floral long/midi dresses are close."
+    },
+    {
+     "id": "a04",
+     "slice": "type_attributes",
+     "text": "striped button down shirt",
+     "rule_2": {"category": ["shirts", "blouses", "clothing tops"], "any_of": [{"pattern~": ["stripe"]}, {"title~": ["stripe"]}], "closure~": ["button"]},
+     "rule_1": {"category": ["shirts", "blouses"], "closure~": ["button"]},
+     "note": "Plain button-down shirts are close."
+    },
+    {
+     "id": "a05",
+     "slice": "type_attributes",
+     "text": "lace bodysuit",
+     "rule_2": {"category": ["bodysuits"], "any_of": [{"material": ["lace"]}, {"title~": ["lace"]}]},
+     "rule_1": {"category": ["bodysuits"]},
+     "note": "Other bodysuits are close."
+    },
+    {
+     "id": "a06",
+     "slice": "type_attributes",
+     "text": "denim shorts",
+     "rule_2": {"any_of": [{"category": ["denim shorts"]}, {"category": ["short trousers", "shorts"], "material": ["denim"]}]},
+     "rule_1": {"category": ["short trousers", "shorts", "skorts"], "material~": ["cotton"]},
+     "note": "Cotton shorts are close."
+    },
+    {
+     "id": "a07",
+     "slice": "type_attributes",
+     "text": "sterling silver hoop earrings",
+     "rule_2": {"category": ["earrings"], "title~": ["hoop"], "material~": ["sterling", "925"]},
+     "rule_1": {"category": ["earrings"], "any_of": [{"title~": ["hoop"]}, {"material~": ["sterling", "925"]}]},
+     "note": "Hoops in other metals, or other sterling silver earrings, are close."
+    },
+    {
+     "id": "a08",
+     "slice": "type_attributes",
+     "text": "open front cardigan with pockets",
+     "rule_2": {"category": ["cardigans"], "title~": ["open front", "open cardigan"], "text~": ["pocket"]},
+     "rule_1": {"category": ["cardigans"], "any_of": [{"title~": ["open front", "open cardigan"]}, {"text~": ["pocket"]}]},
+     "note": "Open-front cardigans without pockets, or cardigans with pockets that close, are close."
+    },
+    {
+     "id": "a09",
+     "slice": "type_attributes",
+     "text": "satin slip dress",
+     "rule_2": {"category": ["dresses"], "material~": ["satin"], "any_of": [{"silhouette~": ["slip"]}, {"title~": ["slip", "cami"]}]},
+     "rule_1": {"category": ["dresses"], "material~": ["satin", "silk"]},
+     "note": "Other satin/silk dresses are close."
+    },
+    {
+     "id": "a10",
+     "slice": "type_attributes",
+     "text": "leopard print top",
+     "rule_2": {"category": ["clothing tops", "blouses", "tank tops", "t-shirts", "shirts", "bodysuits"], "any_of": [{"pattern~": ["leopard"]}, {"title~": ["leopard"]}]},
+     "rule_1": {"category": ["clothing tops", "blouses", "tank tops", "t-shirts", "shirts", "bodysuits"], "any_of": [{"pattern~": ["animal", "cheetah", "zebra", "snake"]}, {"title~": ["animal", "cheetah", "zebra", "snake"]}]},
+     "note": "Other animal prints on tops are close."
+    },
+    {
+     "id": "c01",
+     "slice": "colour_size",
+     "text": "red midi dress",
+     "rule_2": {"category": ["dresses"], "length": ["midi"], "color_family": ["red"]},
+     "rule_1": {"category": ["dresses"], "any_of": [{"length": ["midi"], "color_family": ["red_near"]}, {"length": ["knee-length", "long"], "color_family": ["red"]}]},
+     "note": "Burgundy/wine midi, or red knee-length/long, are close."
+    },
+    {
+     "id": "c02",
+     "slice": "colour_size",
+     "text": "navy blue blouse",
+     "rule_2": {"category": ["blouses", "shirts", "clothing tops"], "color_family": ["navy"]},
+     "rule_1": {"category": ["blouses", "shirts", "clothing tops"], "color_family": ["navy_near"]},
+     "note": "Dark/royal/plain blue tops are close."
+    },
+    {
+     "id": "c03",
+     "slice": "colour_size",
+     "text": "beige sweater",
+     "rule_2": {"category": ["sweaters", "cardigans"], "color_family": ["beige"]},
+     "rule_1": {"category": ["sweaters", "cardigans"], "color_family": ["beige_near"]},
+     "note": "Cream/ivory/camel/tan sweaters are close."
+    },
+    {
+     "id": "c04",
+     "slice": "colour_size",
+     "text": "black dress",
+     "filters": {"price_inr": {"$lte": 3000}},
+     "rule_2": {"category": ["dresses"], "color_family": ["black"]},
+     "rule_1": null,
+     "note": "Shopper typed 'black dress under 3000'. Broad query (Recall@50 is capped)."
+    },
+    {
+     "id": "c05",
+     "slice": "colour_size",
+     "text": "top",
+     "filters": {"sizes": ["2xl", "xxl"]},
+     "rule_2": {"category": ["clothing tops", "blouses", "tank tops", "t-shirts", "shirts"]},
+     "rule_1": {"category": ["sweaters", "sweatshirts", "hoodies", "bodysuits"]},
+     "note": "Shopper typed 'XXL top'; the filter accepts both spellings 2XL and XXL. Very broad: tests that filters work for every model."
+    },
+    {
+     "id": "c06",
+     "slice": "colour_size",
+     "text": "pink dress",
+     "filters": {"price_inr": {"$lte": 3500}},
+     "rule_2": {"category": ["dresses"], "color_family": ["pink"]},
+     "rule_1": {"category": ["dresses"], "color_family": ["pink_near"]},
+     "note": "Shopper typed 'pink dress below 3500' (only 5% of dresses cost 2,999 or less)."
+    },
+    {
+     "id": "i01",
+     "slice": "intent",
+     "text": "something flowy for a beach trip",
+     "rule_2": {"category": ["dresses", "cover ups", "skirts", "swim dresses"], "any_of": [{"best_for": ["beach", "vacation", "vacations", "poolside", "beach days", "resort"]}, {"tags": ["beach", "beach vacation"]}], "text~": ["flowy", "flowing", "breezy", "chiffon", "airy", "lightweight"], "not": {"fit": ["bodycon", "fitted", "slim"]}},
+     "rule_1": {"any_of": [{"category": ["dresses", "cover ups", "skirts", "swim dresses"], "any_of": [{"best_for~": ["beach", "vacation", "poolside", "resort"]}, {"tags~": ["beach"]}], "not": {"fit": ["bodycon", "fitted", "slim"]}}, {"category": ["dresses", "cover ups", "skirts", "outfit sets", "clothing tops", "blouses"], "any_of": [{"best_for~": ["beach", "vacation", "summer"]}, {"tags~": ["beach", "vacation"]}]}]},
+     "note": "Exact: dress/skirt/cover-up for the beach or vacation whose text says flowy, breezy, chiffon, airy or lightweight. Close: any beach/vacation clothing."
+    },
+    {
+     "id": "i02",
+     "slice": "intent",
+     "text": "office wear that isn't boring",
+     "rule_2": {"any_of": [{"best_for": ["work", "office", "office days", "work days", "casual office days", "casual office", "fall workdays", "casual work days", "office events"]}, {"tags": ["work outfit", "office outfit", "workwear"]}], "pattern": ["floral", "striped", "plaid", "polka dot", "geometric", "animal print", "leopard print", "leopard", "color block", "abstract", "paisley", "checkered", "houndstooth", "gingham"], "style": ["chic", "contemporary", "modern", "elegant"], "category": ["dresses", "blouses", "shirts", "clothing tops", "trousers", "skirts", "coats & jackets", "sweaters", "cardigans"]},
+     "rule_1": {"any_of": [{"any_of": [{"best_for": ["work", "office", "office days", "work days", "casual office days", "casual office", "fall workdays", "casual work days", "office events"]}, {"tags~": ["work outfit", "office outfit", "workwear"]}], "not": {"pattern": ["solid"]}, "category": ["dresses", "blouses", "shirts", "clothing tops", "trousers", "skirts", "coats & jackets", "sweaters", "cardigans"]}, {"any_of": [{"best_for": ["work", "office", "office days", "work days", "casual office days", "casual office", "fall workdays", "casual work days", "office events"]}, {"tags~": ["work outfit", "office outfit", "workwear"]}], "category": ["dresses", "blouses", "shirts", "clothing tops", "trousers", "skirts", "coats & jackets", "sweaters", "cardigans"]}]},
+     "note": "Exact: office clothes with a real pattern (floral, stripes, plaid…) in a chic/modern/elegant style. Close: any office clothes. Reviewer: is this the right reading of 'not boring'?"
+    },
+    {
+     "id": "i03",
+     "slice": "intent",
+     "text": "dress for a wedding guest",
+     "rule_2": {"category": ["dresses"], "any_of": [{"best_for~": ["wedding"]}, {"tags~": ["wedding guest"]}], "style": ["elegant", "evening", "cocktail", "formal"], "length": ["midi", "maxi", "long"], "all_of": [{"any_of": [{"material": ["satin", "chiffon", "sequin", "lace", "silk", "velvet", "tulle", "organza", "mesh"]}, {"title~": ["satin", "chiffon", "sequin", "lace", "silk", "velvet", "tulle", "pleated"]}]}]},
+     "rule_1": {"any_of": [{"category": ["dresses"], "any_of": [{"best_for~": ["wedding"]}, {"tags~": ["wedding guest"]}]}, {"category": ["dresses", "one-pieces"], "style": ["elegant", "evening", "cocktail", "formal"]}]},
+     "note": "Exact: wedding-guest dresses, midi or longer, elegant/evening/cocktail/formal, in a dressy fabric (satin, chiffon, sequin, lace…). Close: other wedding or elegant dresses."
+    },
+    {
+     "id": "i04",
+     "slice": "intent",
+     "text": "cozy loungewear for winter",
+     "rule_2": {"category": ["outfit sets", "pajamas", "sweatpants", "hoodies", "sweatshirts", "robes"], "any_of": [{"best_for~": ["lounge", "at-home", "sleep"]}, {"tags~": ["loungewear", "lounge"]}], "season~": ["winter"], "text~": ["fleece", "fuzzy", "sherpa", "plush", "waffle", "thermal", "brushed", "teddy", "cozy"]},
+     "rule_1": {"any_of": [{"category": ["outfit sets", "pajamas", "sweatpants", "hoodies", "sweatshirts", "robes"], "any_of": [{"best_for~": ["lounge", "at-home", "sleep"]}, {"tags~": ["loungewear", "lounge"]}], "season~": ["winter", "fall"]}, {"category": ["outfit sets", "pajamas", "sweatpants", "hoodies", "sweatshirts", "robes"], "any_of": [{"best_for~": ["lounge", "at-home", "sleep"]}, {"tags~": ["loungewear", "lounge"]}]}]},
+     "note": "Exact: winter loungewear in a warm fabric (fleece, sherpa, waffle, brushed…). Close: any loungewear."
+    },
+    {
+     "id": "i05",
+     "slice": "intent",
+     "text": "date night dress",
+     "rule_2": {"category": ["dresses"], "any_of": [{"best_for": ["date night", "date nights"]}, {"tags": ["date night"]}], "style": ["evening", "cocktail"], "all_of": [{"any_of": [{"length": ["mini", "short"]}, {"fit": ["bodycon"]}, {"silhouette": ["bodycon", "slip"]}, {"material": ["satin", "sequin", "velvet"]}]}]},
+     "rule_1": {"any_of": [{"category": ["dresses"], "any_of": [{"best_for~": ["date night"]}, {"tags~": ["date night"]}]}, {"category": ["dresses"], "style": ["evening", "cocktail", "romantic"]}]},
+     "note": "Exact: date-night dresses in an evening/cocktail style that are also mini, bodycon, slip or satin/sequin/velvet. Close: other date-night or evening dresses."
+    },
+    {
+     "id": "i06",
+     "slice": "intent",
+     "text": "gym outfit",
+     "rule_2": {"any_of": [{"best_for": ["gym", "workouts", "workout"]}, {"tags": ["gym outfit"]}], "all_of": [{"any_of": [{"category": ["leggings", "sports bras"]}, {"product_type~": ["active", "sport", "legging", "yoga", "biker", "running", "athletic", "tennis"]}]}]},
+     "rule_1": {"any_of": [{"any_of": [{"best_for~": ["gym", "workout"]}, {"tags~": ["gym outfit", "activewear"]}], "category": ["leggings", "sports bras", "outfit sets", "tank tops", "clothing tops", "t-shirts", "short trousers", "shorts", "track pants", "sport jackets", "sweatpants", "skorts"]}, {"any_of": [{"style": ["athleisure", "athletic", "sporty"]}, {"best_for~": ["athletic", "active"]}]}]},
+     "note": "Exact: gym/workout items that are activewear by type (leggings, sports bras, active/running/biker…). 82 products: gym clothes really are that broad. Close: other workout-tagged or athleisure items."
+    },
+    {
+     "id": "i07",
+     "slice": "intent",
+     "text": "sparkly top for a party",
+     "rule_2": {"category": ["clothing tops", "blouses", "tank tops", "bodysuits", "sweaters"], "text~": ["sequin", "rhinestone", "glitter", "metallic", "sparkl", "shimmer"]},
+     "rule_1": {"category": ["clothing tops", "blouses", "tank tops", "bodysuits"], "any_of": [{"best_for~": ["part", "night out", "evening", "cocktail"]}, {"style": ["evening", "cocktail"]}]},
+     "note": "Sparkle words anywhere in the text; party tops without sparkle are close."
+    },
+    {
+     "id": "i08",
+     "slice": "intent",
+     "text": "comfy outfit for a long flight",
+     "rule_2": {"category": ["outfit sets", "sweatpants", "track pants", "hoodies", "sweatshirts"], "any_of": [{"best_for~": ["travel"]}, {"tags~": ["travel"]}], "fit": ["relaxed", "oversized", "loose"], "not": {"best_for~": ["sleep"]}},
+     "rule_1": {"any_of": [{"category": ["outfit sets", "sweatpants", "track pants", "hoodies", "sweatshirts"], "any_of": [{"best_for~": ["travel"]}, {"tags~": ["travel"]}]}, {"category": ["outfit sets", "sweatpants", "track pants", "hoodies", "sweatshirts", "leggings"], "fit": ["relaxed", "oversized", "loose"]}]},
+     "note": "Exact: relaxed or oversized sets and sweats tagged for travel, not sleepwear. Close: other comfortable sets and sweats. 'Flight' never appears in the data: a pure meaning test."
+    },
+    {
+     "id": "i09",
+     "slice": "intent",
+     "text": "boho summer dress",
+     "rule_2": {"category": ["dresses"], "style": ["boho"], "season~": ["summer"], "length": ["maxi", "long"], "text~": ["crochet", "tiered", "peasant", "embroider", "tassel", "smock"]},
+     "rule_1": {"any_of": [{"category": ["dresses"], "style": ["boho"], "season~": ["summer"]}, {"category": ["dresses"], "any_of": [{"style": ["boho"]}, {"tags~": ["boho"]}]}]},
+     "note": "Exact: boho summer maxi dresses with a boho detail (crochet, tiered, peasant, embroidery, tassels, smocking). Close: other boho dresses."
+    },
+    {
+     "id": "i10",
+     "slice": "intent",
+     "text": "something warm to layer over a dress",
+     "rule_2": {"category": ["cardigans", "coats & jackets", "overcoats", "ponchos", "vests"], "season~": ["fall", "winter"]},
+     "rule_1": {"category": ["cardigans", "coats & jackets", "sweaters", "scarves & shawls", "kimonos"], "any_of": [{"best_for~": ["layering"]}, {"tags~": ["layering"]}]},
+     "note": "Warm outer layers are exact; other layering pieces are close. 'Over a dress' should NOT pull dresses up."
+    },
+    {
+     "id": "v01",
+     "slice": "indian_vocabulary",
+     "text": "one piece for a party",
+     "rule_2": {"category": ["dresses"], "any_of": [{"best_for": ["parties", "holiday parties", "summer parties", "cocktail parties", "cocktail events", "cocktail hour", "nights out", "night out", "evenings out", "evening events", "nightlife", "girls' night"]}, {"tags": ["night out", "holiday party", "cocktail"]}], "length": ["mini", "midi", "short", "knee-length"], "all_of": [{"any_of": [{"style": ["evening", "cocktail"]}, {"material": ["satin", "sequin", "velvet"]}, {"fit": ["bodycon"]}]}]},
+     "rule_1": {"any_of": [{"category": ["dresses"], "any_of": [{"best_for": ["parties", "holiday parties", "summer parties", "cocktail parties", "cocktail events", "cocktail hour", "nights out", "night out", "evenings out", "evening events", "nightlife", "girls' night"]}, {"tags~": ["night out", "holiday party", "cocktail"]}]}, {"category": ["dresses"], "style": ["evening", "cocktail"]}]},
+     "note": "In Indian English 'one piece' means a dress, not a swimsuit or romper. Exact: party dresses (not garden parties), mini to knee length, evening/cocktail or satin/sequin/velvet or bodycon. Close: other party or evening dresses."
+    },
+    {
+     "id": "v02",
+     "slice": "indian_vocabulary",
+     "text": "western top for college",
+     "rule_2": {"category": ["t-shirts", "clothing tops", "tank tops"], "style": ["casual"], "best_for~": ["everyday"], "any_of": [{"pattern": ["graphic", "letter print", "striped"]}, {"product_type": ["t-shirt", "crop top", "graphic tee"]}]},
+     "rule_1": {"any_of": [{"category": ["clothing tops", "blouses", "t-shirts", "shirts", "tank tops"], "style": ["casual"], "any_of": [{"best_for~": ["everyday", "casual"]}, {"tags~": ["casual"]}]}, {"category": ["clothing tops", "blouses", "t-shirts", "shirts", "tank tops", "sweatshirts", "hoodies"]}]},
+     "note": "'Western' = not Indian ethnic wear (everything here is western). Exact: casual everyday tees and tops with a graphic, letter print or stripes, or crop tops. Close: casual tops in general."
+    },
+    {
+     "id": "v03",
+     "slice": "indian_vocabulary",
+     "text": "co-ord set",
+     "rule_2": {"category": ["outfit sets"], "not": {"any_of": [{"best_for~": ["sleep", "lounge", "at-home"]}, {"product_type~": ["lounge", "pajama", "track", "active"]}, {"tags~": ["loungewear"]}]}},
+     "rule_1": {"any_of": [{"category": ["outfit sets"], "not": {"any_of": [{"best_for~": ["sleep", "lounge", "at-home"]}, {"product_type~": ["lounge", "pajama", "track"]}]}}, {"category": ["outfit sets"]}]},
+     "note": "Indian term for a matching top + bottom worn out. Exact: outfit sets that are not lounge, pyjama, track or active sets. Close: any outfit set."
+    },
+    {
+     "id": "v04",
+     "slice": "indian_vocabulary",
+     "text": "night suit",
+     "rule_2": {"any_of": [{"category": ["pajamas"]}, {"product_type~": ["pajama"]}, {"title~": ["pajama", "pyjama", "sleepwear"]}], "not": {"category": ["nightgowns", "robes"]}},
+     "rule_1": {"any_of": [{"any_of": [{"category": ["pajamas"]}, {"category": ["outfit sets"], "any_of": [{"product_type~": ["pajama"]}, {"best_for~": ["sleep"]}]}]}, {"any_of": [{"category": ["nightgowns", "robes"]}, {"category": ["outfit sets"], "product_type~": ["lounge"]}]}]},
+     "note": "Indian term for pyjamas. Exact: pyjama sets. Close: lounge sets, nightgowns, robes."
+    },
+    {
+     "id": "x01",
+     "slice": "no_match",
+     "text": "men's formal shirt",
+     "rule_2": null,
+     "rule_1": null,
+     "note": "No men's shirts exist. (29 men's pants are in the women catalogue: they must not come up.)"
+    },
+    {
+     "id": "x02",
+     "slice": "no_match",
+     "text": "silk saree",
+     "rule_2": null,
+     "rule_1": null,
+     "note": "No ethnic wear."
+    },
+    {
+     "id": "x03",
+     "slice": "no_match",
+     "text": "cotton kurti",
+     "rule_2": null,
+     "rule_1": null,
+     "note": "No ethnic wear."
+    },
+    {
+     "id": "x04",
+     "slice": "no_match",
+     "text": "lehenga for wedding",
+     "rule_2": null,
+     "rule_1": null,
+     "note": "No ethnic wear."
+    }
+  ]
+}

@@ -7,7 +7,7 @@
 | Source | [Livostyle Women's Fashion Catalog — Open Data](https://github.com/arturayupov/womens-fashion-catalog-open-data), MIT licence, **pinned to commit `0ce98ce`** (synced 2026-10-18) |
 | Input | `data/raw/livostyle/products.json` (2,938 products, 20,766 variants) |
 | Outputs | `data/processed/catalog.csv` (one row per SKU, 20,766 rows) and `data/processed/attribute_schema.json` (filter schema) |
-| Comes before | WP3: loading into Odoo and Saleor (`hybrid_search_architecture.md` §6) |
+| Comes before | WP3: loading into Odoo and Saleor (`prd_architecture.md` §6) |
 | No cleaning, no AI | The dataset is already clean and attribute-rich. This phase only **flattens** it, converts prices to INR and generates the filter schema. There is no row deletion, no value fixing and no AI enrichment. |
 
 ---

@@ -1,0 +1,60 @@
+{
+  "catalog": "data/processed/catalog.csv",
+  "attribute_schema": "data/processed/attribute_schema.json",
+  "id_map": "data/processed/id_map.csv",
+  "expected": {"products": 2938, "colourways": 6186, "skus": 20766,
+               "catalog_sha256": "903add53ea01784cf40d17f45674191c969ab575a30abe7f5e143d5c7ada3824",
+               "schema_sha256": "ee74d6950ff15f73e2bdf425761df86fa27d77ec94c3ce4aa3f41cb7cf180d57"},
+
+  "saleor": {"channel": "women", "page_size": 50, "thumbnail_size": 512},
+  "odoo": {"women_categ_id": 22, "warehouse_code": "S010"},
+
+  "entry_text": {
+    "template_version": 1,
+    "embed_fields": ["title", "product_type", "category", "color", "ai_summary", "description",
+                     "material", "fit", "style", "pattern", "length", "silhouette", "season",
+                     "closure", "best_for", "care", "tags"],
+    "lexical": {"A": ["title", "product_type"],
+                "B": ["color", "material", "fit", "style", "pattern", "length", "silhouette",
+                      "season", "closure", "tags"],
+                "C": ["ai_summary", "description", "best_for", "care"]},
+    "filter_columns": ["product_type", "category", "color", "material", "fit", "style", "pattern",
+                       "length", "silhouette", "season", "closure"]
+  },
+
+  "models": {
+    "bge-base":         {"hf_id": "BAAI/bge-base-en-v1.5", "dim": 768, "max_tokens": 512,
+                         "query_prefix": "Represent this sentence for searching relevant passages: ",
+                         "doc_prefix": "", "dtype": "float32"},
+    "embeddinggemma-2": {"hf_id": "google/embeddinggemma-2", "dim": 768, "max_tokens": 8192,
+                         "query_prefix": "task: search result | query: ",
+                         "doc_prefix": "title: none | text: ",
+                         "dtype": "float32"},
+    "embeddinggemma-2-title": {"hf_id": "google/embeddinggemma-2", "dim": 768, "max_tokens": 8192,
+                         "query_prefix": "task: search result | query: ",
+                         "doc_prefix": "title: {title} | text: ",
+                         "dtype": "float32"},
+    "qwen3-0.6b":       {"hf_id": "Qwen/Qwen3-Embedding-0.6B", "dim": 1024, "max_tokens": 8192,
+                         "query_prefix": "Instruct: Given a shopper's request, retrieve matching women's fashion products\nQuery:",
+                         "doc_prefix": "", "dtype": "float32"}
+  },
+  "model": "embeddinggemma-2",
+
+  "runtime": {"threads": 3, "batch_size": 8, "chunk": 128, "min_free_gb": 2.5, "low_memory_wait_s": 60,
+              "low_memory_retries": 10},
+
+  "retrieval": {"rrf_k": 60, "per_list": 100, "exact_scan_below": 2000, "max_colourways_per_product": 2,
+                "hnsw_ef_search": 40},
+
+  "schedule": {"stock_every_minutes": 30, "shop_sync": "nightly", "shop_sync_at": "02:00"},
+  "shop_sync": {"max_removed_share": 0.05},
+
+  "build": {
+    "hnsw": {"m": 16, "ef_construction": 64}, "maintenance_work_mem": "256MB",
+    "gate": {"recall50_baseline": 0.8098, "tolerance": 0.02,
+             "source": "reports/wp4_model-test_20261211_105007.md, embeddinggemma-2/with hybrid"},
+    "spot_check": {"handle": "openwork-v-neck-slit-cover-up", "colours": ["beige", "black", "white"],
+                   "sizes": ["one size"], "price_inr": 2599},
+    "smoke_query": {"text": "black openwork knit v-neck cover-up with side slit", "handle": "openwork-v-neck-slit-cover-up", "colour": "black"}
+  }
+}

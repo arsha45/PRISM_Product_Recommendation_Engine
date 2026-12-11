@@ -1,0 +1,10 @@
+# WP4 search index (docs/wp4_index.md §3.5, P-3). Install with the CPU-only torch wheel:
+#   pip install -r requirements.txt -r requirements-index.txt --extra-index-url https://download.pytorch.org/whl/cpu
+psycopg[binary]>=3.2
+pgvector>=0.3
+numpy>=1.26
+torch>=2.5
+torchvision>=0.20   # EmbeddingGemma 2 is multimodal: its processor needs torchvision + Pillow even for text
+pillow>=10
+sentence-transformers>=5.0
+transformers>=4.56
